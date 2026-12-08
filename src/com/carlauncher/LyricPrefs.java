@@ -14,6 +14,10 @@ public final class LyricPrefs {
     public static final int SOURCE_NETEASE_FIRST = 0;
     public static final int SOURCE_LRCLIB_FIRST = 1;
 
+    public static final int BACK_MODE_AUTO = 0;
+    public static final int BACK_MODE_ALWAYS = 1;
+    public static final int BACK_MODE_OFF = 2;
+
     private static final String KEY_ENABLED = "lyrics_enabled";
     private static final String KEY_ONLY_AM_YTM = "only_am_ytm";
     private static final String KEY_POSITION = "overlay_position";
@@ -24,6 +28,10 @@ public final class LyricPrefs {
     private static final String KEY_OFFSET_MS = "lyrics_offset_ms";
     private static final String KEY_ALPHA_PCT = "overlay_alpha_pct";
     private static final String KEY_SOURCE_PREF = "lyrics_source_pref";
+    private static final String KEY_BACK_MODE = "back_overlay_mode";
+    private static final String KEY_BACK_X_PX = "back_overlay_x_px";
+    private static final String KEY_BACK_Y_PX = "back_overlay_y_px";
+    private static final String KEY_CAR_DOCK_LEFT_PX = "car_dock_left_px";
 
     public static final int MIN_FONT_SP = 14;
     public static final int MAX_FONT_SP = 48;
@@ -122,5 +130,45 @@ public final class LyricPrefs {
     public static void setPreferredSource(Context ctx, int pref) {
         int safe = pref == SOURCE_LRCLIB_FIRST ? SOURCE_LRCLIB_FIRST : SOURCE_NETEASE_FIRST;
         sp(ctx).edit().putInt(KEY_SOURCE_PREF, safe).apply();
+    }
+
+    public static int getBackButtonMode(Context ctx) {
+        int val = sp(ctx).getInt(KEY_BACK_MODE, BACK_MODE_AUTO);
+        return (val >= BACK_MODE_AUTO && val <= BACK_MODE_OFF) ? val : BACK_MODE_AUTO;
+    }
+
+    public static void setBackButtonMode(Context ctx, int mode) {
+        int safe = (mode >= BACK_MODE_AUTO && mode <= BACK_MODE_OFF) ? mode : BACK_MODE_AUTO;
+        sp(ctx).edit().putInt(KEY_BACK_MODE, safe).apply();
+    }
+
+    public static int getBackButtonXPx(Context ctx) {
+        return sp(ctx).getInt(KEY_BACK_X_PX, -1);
+    }
+
+    public static int getBackButtonYPx(Context ctx) {
+        return sp(ctx).getInt(KEY_BACK_Y_PX, -1);
+    }
+
+    public static void setBackButtonPosPx(Context ctx, int xPx, int yPx) {
+        sp(ctx).edit()
+                .putInt(KEY_BACK_X_PX, Math.max(0, xPx))
+                .putInt(KEY_BACK_Y_PX, Math.max(0, yPx))
+                .apply();
+    }
+
+    public static void resetBackButtonPos(Context ctx) {
+        sp(ctx).edit()
+                .remove(KEY_BACK_X_PX)
+                .remove(KEY_BACK_Y_PX)
+                .apply();
+    }
+
+    public static int getCarDockLeftPx(Context ctx) {
+        return Math.max(0, sp(ctx).getInt(KEY_CAR_DOCK_LEFT_PX, 0));
+    }
+
+    public static void setCarDockLeftPx(Context ctx, int px) {
+        sp(ctx).edit().putInt(KEY_CAR_DOCK_LEFT_PX, Math.max(0, px)).apply();
     }
 }

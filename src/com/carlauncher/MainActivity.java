@@ -77,12 +77,15 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private LyricsEngine lyricsEngine;
+    private BackOverlayController backOverlay;
+    private LinearLayout rootLayout;
     private AppAdapter adapter;
     private GridView gridView;
     private TextView statusView;
     private EditText searchBox;
     private Button modeBtn;
     private Button lyricPanelBtn;
+    private Button backModeTopBtn;
     private Button checkUpdateBtn;
     private File pendingInstallApk;
     private AlertDialog activeUpdateDialog;
@@ -100,6 +103,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private LinearLayout lyricSettingsCard;
     private Button grantOverlayBtn;
     private Button grantNotifBtn;
+    private Button grantA11yBtn;
     private Button phonePreviewBtn;
     private Button switchSourceBtn;
     private Button toggleEnableBtn;
@@ -112,6 +116,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private Button xMinusBtn;
     private Button xPlusBtn;
     private Button posResetBtn;
+    private Button backResetPosBtn;
     private Button linesBtn;
     private Button fontMinusBtn;
     private Button fontBtn;
@@ -139,6 +144,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         lyricsEngine = LyricsEngine.getInstance(getApplicationContext());
+        backOverlay = BackOverlayController.getInstance(getApplicationContext());
         loadPrefs();
         buildUi();
         captureDisplayAndAttach(getIntent());
@@ -168,7 +174,21 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     protected void onResume() {
         super.onResume();
         lyricsEngine.setUiListener(this);
+        backOverlay.setOnStateChanged(new Runnable() {
+            @Override
+            public void run() {
+                updateLyricsUi();
+            }
+        });
+        CarBackAccessibilityService.setStateListener(new CarBackAccessibilityService.ServiceStateListener() {
+            @Override
+            public void onAccessibilityStateChanged() {
+                updateLyricsUi();
+            }
+        });
         captureDisplayAndAttach(getIntent());
+        backOverlay.onLauncherResumed(getCurrentDisplayId());
+        postUpdateCarSafeInsets();
         updateStatusText();
         updateGridColumns();
         updateLyricsUi();
@@ -184,12 +204,16 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     protected void onPause() {
         super.onPause();
         lyricsEngine.setUiListener(null);
+        backOverlay.setOnStateChanged(null);
+        CarBackAccessibilityService.setStateListener(null);
+        backOverlay.onLauncherPaused(getCurrentDisplayId());
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         captureDisplayAndAttach(getIntent());
+        postUpdateCarSafeInsets();
         updateStatusText();
         updateGridColumns();
         updateLyricsUi();
@@ -200,6 +224,8 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         super.onDestroy();
         dismissActiveUpdateDialog();
         lyricsEngine.setUiListener(null);
+        backOverlay.setOnStateChanged(null);
+        CarBackAccessibilityService.setStateListener(null);
         executor.shutdownNow();
         updateExecutor.shutdownNow();
     }
@@ -222,6 +248,32 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             }
         }
         lyricsEngine.onActivityDisplayDetected(disp, this);
+        if (disp != null && disp.getDisplayId() != Display.DEFAULT_DISPLAY) {
+            backOverlay.setCarDisplay(disp, this);
+        }
+    }
+
+    private void postUpdateCarSafeInsets() {
+        if (rootLayout == null) return;
+        rootLayout.post(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || isDestroyed() || rootLayout == null) return;
+                int displayId = getCurrentDisplayId();
+                if (displayId <= Display.DEFAULT_DISPLAY) return;
+                int[] loc = new int[2];
+                rootLayout.getLocationOnScreen(loc);
+                int left = Math.max(lastInsetLeft, Math.max(0, loc[0]));
+                int top = Math.max(lastInsetTop, Math.max(0, loc[1]));
+                if (left == 0 && lastInsetRight == 0) {
+                    Rect safe = computeSafeLaunchBounds();
+                    if (safe != null && safe.left > 0) {
+                        left = safe.left;
+                    }
+                }
+                backOverlay.updateCarSafeInsets(displayId, left, top);
+            }
+        });
     }
 
     private int dp(int value) {
@@ -279,6 +331,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
     private void buildUi() {
         final LinearLayout root = new LinearLayout(this);
+        rootLayout = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#111318"));
         final int padH = dp(14);
@@ -310,6 +363,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 lastInsetRight = insetRight;
                 lastInsetBottom = insetBottom;
                 v.setPadding(padH + insetLeft, padTop + insetTop, padH + insetRight, padBottom + insetBottom);
+                postUpdateCarSafeInsets();
                 return insets;
             }
         });
@@ -336,16 +390,39 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         topLp.bottomMargin = dp(8);
         root.addView(topBtnScroll, topLp);
 
-        lyricPanelBtn = makePillButton("歌词设置", Color.parseColor("#2E4A7D"), new View.OnClickListener() {
+        lyricPanelBtn = makePillButton("悬浮设置", Color.parseColor("#2E4A7D"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 lyricPanelVisible = !lyricPanelVisible;
                 lyricSettingsCard.setVisibility(lyricPanelVisible ? View.VISIBLE : View.GONE);
-                lyricPanelBtn.setText(lyricPanelVisible ? "收起设置" : "歌词设置");
+                lyricPanelBtn.setText(lyricPanelVisible ? "收起设置" : "悬浮设置");
             }
         });
         LinearLayout.LayoutParams btnLp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
         topBar.addView(lyricPanelBtn, btnLp1);
+
+        backModeTopBtn = makePillButton("", Color.parseColor("#2A5C48"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int cur = LyricPrefs.getBackButtonMode(MainActivity.this);
+                int next = (cur + 1) % 3;
+                LyricPrefs.setBackButtonMode(MainActivity.this, next);
+                backOverlay.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+                String msg;
+                if (next == LyricPrefs.BACK_MODE_AUTO) {
+                    msg = "左上角返回键：打开子应用自动显示（单击返回，长按回 Car+助手，可拖动）";
+                } else if (next == LyricPrefs.BACK_MODE_ALWAYS) {
+                    msg = "左上角返回键：始终显示（可直接拖动调整位置）";
+                } else {
+                    msg = "左上角返回键：已关闭";
+                }
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
+            }
+        });
+        LinearLayout.LayoutParams btnLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        btnLp2.leftMargin = dp(8);
+        topBar.addView(backModeTopBtn, btnLp2);
 
         modeBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
@@ -377,6 +454,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             public void onClick(View v) {
                 loadAppsAsync();
                 lyricsEngine.onSettingsChanged(MainActivity.this);
+                backOverlay.onSettingsChanged(MainActivity.this);
             }
         });
         LinearLayout.LayoutParams btnLp4 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
@@ -456,6 +534,20 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             }
         });
 
+        grantA11yBtn = makePillButton("3.授权无障碍", Color.parseColor("#A85519"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    Toast.makeText(MainActivity.this,
+                            "请在已下载应用中开启「Car+助手 悬浮返回键」（如受限请先在应用信息右上角允许受限设置）",
+                            Toast.LENGTH_LONG).show();
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Throwable t) {
+                    Toast.makeText(MainActivity.this, "请手动在系统无障碍设置中开启「Car+助手 悬浮返回键」", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+
         phonePreviewBtn = makePillButton("手机屏预览", Color.parseColor("#30405A"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -464,7 +556,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                     Toast.makeText(MainActivity.this, "请先点「1.授权悬浮窗」", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                oc.setPhonePreviewMode(!oc.isPhonePreviewMode(), MainActivity.this);
+                boolean nextPreview = !oc.isPhonePreviewMode();
+                oc.setPhonePreviewMode(nextPreview, MainActivity.this);
+                backOverlay.setPhonePreviewMode(nextPreview, MainActivity.this);
                 updateLyricsUi();
             }
         });
@@ -481,9 +575,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY) {
                     oc.setPhonePreviewMode(false, MainActivity.this);
                     oc.setCarDisplay(d, MainActivity.this);
+                    backOverlay.setPhonePreviewMode(false, MainActivity.this);
+                    backOverlay.setCarDisplay(d, MainActivity.this);
                     Toast.makeText(MainActivity.this, "尝试挂载至车机屏 #" + d.getDisplayId(), Toast.LENGTH_SHORT).show();
                 } else {
                     oc.setPhonePreviewMode(true, MainActivity.this);
+                    backOverlay.setPhonePreviewMode(true, MainActivity.this);
                     Toast.makeText(MainActivity.this, "当前在手机屏，已开启预览", Toast.LENGTH_SHORT).show();
                 }
                 updateLyricsUi();
@@ -512,6 +609,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
         addRowBtn(permButtonsRow, grantOverlayBtn, false);
         addRowBtn(permButtonsRow, grantNotifBtn, true);
+        addRowBtn(permButtonsRow, grantA11yBtn, true);
         addRowBtn(permButtonsRow, phonePreviewBtn, true);
         addRowBtn(permButtonsRow, attachNowBtn, true);
         addRowBtn(permButtonsRow, switchSourceBtn, true);
@@ -654,12 +752,20 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 updateLyricsUi();
             }
         });
+        backResetPosBtn = makePillButton("复位返回键", Color.parseColor("#263447"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                backOverlay.resetPosition(MainActivity.this);
+                Toast.makeText(MainActivity.this, "已复位左上角返回键位置", Toast.LENGTH_SHORT).show();
+            }
+        });
 
         addRowBtn(row2, yMinusBtn, false);
         addRowBtn(row2, yPlusBtn, true);
         addRowBtn(row2, xMinusBtn, true);
         addRowBtn(row2, xPlusBtn, true);
         addRowBtn(row2, posResetBtn, true);
+        addRowBtn(row2, backResetPosBtn, true);
 
         // Settings Row 3: Lines, Font (- / size / +), Time Sync Offset, Clear Cache
         HorizontalScrollView row3Scroll = new HorizontalScrollView(this);
@@ -836,7 +942,8 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         boolean hasNotif = lyricsEngine.hasNotificationListenerPermission();
 
         String permStr = "悬浮窗:" + (hasOverlay ? "✓" : "✗")
-                + " · 通知监听:" + (hasNotif ? (lyricsEngine.isListenerBound() ? "✓已连" : "✓") : "✗")
+                + " · 通知:" + (hasNotif ? (lyricsEngine.isListenerBound() ? "✓已连" : "✓") : "✗")
+                + " · " + backOverlay.getDiagShort()
                 + " · " + oc.getDiagSummary();
         lyricPermDiagView.setText(permStr);
 
@@ -847,8 +954,29 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         }
         lyricTrackPreviewView.setText(trackLine);
 
+        int backMode = LyricPrefs.getBackButtonMode(this);
+        if (backModeTopBtn != null) {
+            if (backMode == LyricPrefs.BACK_MODE_AUTO) {
+                backModeTopBtn.setText("返回:子应用");
+                backModeTopBtn.setBackground(roundBg(Color.parseColor("#2A5C48"), 10));
+            } else if (backMode == LyricPrefs.BACK_MODE_ALWAYS) {
+                backModeTopBtn.setText("返回:始终");
+                backModeTopBtn.setBackground(roundBg(Color.parseColor("#2E5C70"), 10));
+            } else {
+                backModeTopBtn.setText("返回:关");
+                backModeTopBtn.setBackground(roundBg(Color.parseColor("#2A3142"), 10));
+            }
+        }
+
+        boolean a11yConn = CarBackAccessibilityService.isConnected();
+        boolean a11yEn = CarBackAccessibilityService.isEnabledInSettings(this);
         grantOverlayBtn.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
         grantNotifBtn.setVisibility(hasNotif ? View.GONE : View.VISIBLE);
+        if (grantA11yBtn != null) {
+            boolean needA11yBtn = backMode != LyricPrefs.BACK_MODE_OFF && !a11yConn;
+            grantA11yBtn.setVisibility(needA11yBtn ? View.VISIBLE : View.GONE);
+            grantA11yBtn.setText(a11yEn ? "3.无障碍(检查)" : "3.授权无障碍");
+        }
         phonePreviewBtn.setText(oc.isPhonePreviewMode() ? "关闭预览" : "手机屏预览");
         phonePreviewBtn.setBackground(roundBg(
                 oc.isPhonePreviewMode() ? Color.parseColor("#2E6B50") : Color.parseColor("#30405A"), 10));
@@ -1362,6 +1490,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                     }
                 }
                 startActivity(intent, opts.toBundle());
+            }
+            if (displayId != Display.DEFAULT_DISPLAY) {
+                backOverlay.onChildAppLaunched(displayId, item.packageName, this);
             }
         } catch (Throwable t) {
             Toast.makeText(this, "启动失败: " + t.getMessage(), Toast.LENGTH_LONG).show();

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Car+助手</string>
+    <string name="accessibility_back_label">Car+助手 悬浮返回键</string>
+    <string name="accessibility_back_desc">用于车机虚拟屏左上角悬浮返回按钮在子应用内执行系统返回，以及在返回桌面时自动隐藏按钮。不采集或上传任何界面内容。</string>
 </resources>
