@@ -92,8 +92,10 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private Button grantOverlayBtn;
     private Button grantNotifBtn;
     private Button phonePreviewBtn;
+    private Button switchSourceBtn;
     private Button toggleEnableBtn;
     private Button toggleScopeBtn;
+    private Button sourcePrefBtn;
     private Button posBtn;
     private Button bgBtn;
     private Button yMinusBtn;
@@ -464,10 +466,31 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             }
         });
 
+        switchSourceBtn = makePillButton("换歌词源", Color.parseColor("#3B4D70"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                switchSourceBtn.setEnabled(false);
+                switchSourceBtn.setText("换源中…");
+                lyricsEngine.switchLyricSource(new LyricsEngine.SwitchCallback() {
+                    @Override
+                    public void onResult(boolean switched, String message) {
+                        if (isFinishing() || isDestroyed()) return;
+                        switchSourceBtn.setEnabled(true);
+                        switchSourceBtn.setText("换歌词源");
+                        updateLyricsUi();
+                        if (message != null && !message.isEmpty()) {
+                            Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+        });
+
         addRowBtn(permButtonsRow, grantOverlayBtn, false);
         addRowBtn(permButtonsRow, grantNotifBtn, true);
         addRowBtn(permButtonsRow, phonePreviewBtn, true);
         addRowBtn(permButtonsRow, attachNowBtn, true);
+        addRowBtn(permButtonsRow, switchSourceBtn, true);
 
         // 3. Collapsible Lyrics Settings Card
         lyricSettingsCard = new LinearLayout(this);
@@ -505,6 +528,20 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 updateLyricsUi();
             }
         });
+        sourcePrefBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int cur = LyricPrefs.getPreferredSource(MainActivity.this);
+                int next = (cur == LyricPrefs.SOURCE_NETEASE_FIRST)
+                        ? LyricPrefs.SOURCE_LRCLIB_FIRST : LyricPrefs.SOURCE_NETEASE_FIRST;
+                LyricPrefs.setPreferredSource(MainActivity.this, next);
+                lyricsEngine.refetchCurrentWithPreferredSource();
+                updateLyricsUi();
+                Toast.makeText(MainActivity.this,
+                        next == LyricPrefs.SOURCE_NETEASE_FIRST ? "默认词源: 网易云优先" : "默认词源: LRCLIB 优先",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
         posBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -534,6 +571,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
         addRowBtn(row1, toggleEnableBtn, false);
         addRowBtn(row1, toggleScopeBtn, true);
+        addRowBtn(row1, sourcePrefBtn, true);
         addRowBtn(row1, posBtn, true);
         addRowBtn(row1, bgBtn, true);
 
@@ -798,6 +836,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
         boolean onlyAmYt = LyricPrefs.isOnlyAppleAndYt(this);
         toggleScopeBtn.setText(onlyAmYt ? "范围: AM/YTM" : "范围: 全部音乐");
+
+        int srcPref = LyricPrefs.getPreferredSource(this);
+        sourcePrefBtn.setText(srcPref == LyricPrefs.SOURCE_LRCLIB_FIRST ? "优先: LRCLIB" : "优先: 网易云");
 
         int pos = LyricPrefs.getPosition(this);
         String posName = pos == LyricPrefs.POS_BOTTOM ? "底部" : (pos == LyricPrefs.POS_UPPER_MID ? "中上" : "顶部");
