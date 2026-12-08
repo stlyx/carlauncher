@@ -26,7 +26,8 @@
    - 支持无背景透明模式（自动开启文字黑边描边，白天地图下依然清晰）与浅/深半透明胶囊背景切换；
    - 支持单/双行切换、大字号精细调节（14–48sp ±2sp 步进 + 快捷档位）、蓝牙音频延迟偏移（±0.2s 步进，点击偏移值归零）及清空缓存；
    - 支持**手机屏预览**，不上车即可先验证歌词匹配与外观；
-   - 适配 Android 15+ Edge-to-Edge 状态栏与挖孔安全区，并提供「同屏 / 同栈 / 避让栏」启动模式切换。
+   - 适配 Android 15+ Edge-to-Edge 状态栏与挖孔安全区，并提供「同屏 / 同栈 / 避让栏」启动模式切换；
+   - 内置 **GitHub Releases 检查更新**：自动按当前安装包的包名匹配对应发布包，支持下载进度展示、SHA-256 校验与一键调起系统覆盖升级。
 
 ---
 
@@ -44,6 +45,7 @@ carlauncher/
     ├── LyricsFetcher.java         # LRCLIB + 网易云双源 LRC 拉取与缓存
     ├── LrcParser.java             # 标准 LRC / 双语时间轴解析与二分查找
     ├── OverlayController.java     # 车机虚拟屏悬浮歌词条挂载与样式控制
+    ├── AppUpdater.java            # GitHub Release 检查更新、SHA-256 校验与安装升级
     └── LyricPrefs.java            # 歌词设置持久化
 ```
 
@@ -102,9 +104,9 @@ Poweramp 也使用 `com.maxmpz.audioplayer`。如果查到的是 Poweramp，请�
 
 ### 发布正式版
 
-[发布工作流](.github/workflows/release.yml) 由版本标签触发，同时构建并发布两个包名的正式签名 APK 及其 SHA-256 校验文件到 GitHub Releases：
+[发布工作流](.github/workflows/release.yml) 由版本标签触发，同时构建并发布两个包名的正式签名 APK 及其 SHA-256 校验文件到 GitHub Releases（文件名统一携带包名，方便应用内检查更新自动匹配）：
 
-- `CarLauncher-vX.Y.Z.apk`：默认包名 `com.maxmpz.audioplayer`
+- `CarLauncher-vX.Y.Z-com.maxmpz.audioplayer.apk`：默认包名 `com.maxmpz.audioplayer`
 - `CarLauncher-vX.Y.Z-com.netease.cloudmusic.iot.apk`：可选备用包名 `com.netease.cloudmusic.iot`（防止占用 Poweramp，同样享有 ColorOS Car+ 横屏白名单兼容性）
 
 在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置：
