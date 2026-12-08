@@ -10,9 +10,9 @@ set -euo pipefail
 #   BUILD_TOOLS_DIR   (e.g. $ANDROID_HOME/build-tools/34.0.0)
 #   PLATFORM_JAR      (e.g. $ANDROID_HOME/platforms/android-35/android.jar)
 #   JAVA_HOME
-#   KEYSTORE          (default: ./debug.jks, auto-generated if absent)
-#   KEY_ALIAS         (default: carlauncher)
-#   KEYSTORE_PASS     (required for a custom keystore; local debug password stored in debug.jks.pass)
+#   KEYSTORE          (default: $HOME/.local/share/carlauncher/release-signing/release.jks)
+#   KEY_ALIAS         (default: carlauncher-release)
+#   KEYSTORE_PASS     (defaults to the password in release.jks.pass for the local release keystore)
 #   KEY_PASS          (defaults to KEYSTORE_PASS)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -72,64 +72,38 @@ if [[ ! -x "$BUILD_TOOLS_DIR/aapt2" || ! -f "$PLATFORM_JAR" ]]; then
     exit 1
 fi
 
-# 2. Locate JDK (javac + keytool)
+# 2. Locate javac
 JAVAC_BIN=""
-KEYTOOL_BIN=""
 if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/javac" ]]; then
     JAVAC_BIN="$JAVA_HOME/bin/javac"
-    KEYTOOL_BIN="$JAVA_HOME/bin/keytool"
 elif command -v javac >/dev/null 2>&1; then
     JAVAC_BIN="$(readlink -f "$(command -v javac)")"
-    KEYTOOL_BIN="$(dirname "$JAVAC_BIN")/keytool"
-    [[ -x "$KEYTOOL_BIN" ]] || KEYTOOL_BIN="$(command -v keytool || true)"
 else
-    FOUND_JAVAC="$({ find "$HOME/.local/share" /usr/lib/jvm -maxdepth 5 -name javac -type f 2>/dev/null || true; } | head -n 1)"
-    if [[ -n "$FOUND_JAVAC" ]]; then
-        JAVAC_BIN="$FOUND_JAVAC"
-        KEYTOOL_BIN="$(dirname "$FOUND_JAVAC")/keytool"
-    fi
+    JAVAC_BIN="$({ find "$HOME/.local/share" /usr/lib/jvm -maxdepth 5 -name javac -type f 2>/dev/null || true; } | head -n 1)"
 fi
 if [[ -z "$JAVAC_BIN" ]]; then
     echo "Error: javac not found. Set JAVA_HOME to JDK 11+." >&2
     exit 1
 fi
 
-# 3. Keystore (local only, gitignored)
-DEBUG_KEYSTORE="$ROOT_DIR/debug.jks"
-KEYSTORE="${KEYSTORE:-$DEBUG_KEYSTORE}"
-KEY_ALIAS="${KEY_ALIAS:-carlauncher}"
+# 3. Signing (use the existing release keystore locally or the one supplied by CI)
+LOCAL_KEYSTORE="$HOME/.local/share/carlauncher/release-signing/release.jks"
+KEYSTORE="${KEYSTORE:-$LOCAL_KEYSTORE}"
+KEY_ALIAS="${KEY_ALIAS:-carlauncher-release}"
 KEYSTORE_PASS="${KEYSTORE_PASS:-}"
 
-if [[ -z "$KEYSTORE_PASS" && "$KEYSTORE" == "$DEBUG_KEYSTORE" ]]; then
-    DEBUG_PASS_FILE="$DEBUG_KEYSTORE.pass"
-    if [[ -f "$DEBUG_PASS_FILE" ]]; then
-        IFS= read -r KEYSTORE_PASS < "$DEBUG_PASS_FILE" || true
-    elif [[ ! -e "$KEYSTORE" ]]; then
-        KEYSTORE_PASS="$(od -An -N24 -tx1 /dev/urandom | tr -d '[:space:]')"
-        (umask 077; set -o noclobber; printf '%s\n' "$KEYSTORE_PASS" > "$DEBUG_PASS_FILE")
-    fi
+if [[ ! -f "$KEYSTORE" || ! -r "$KEYSTORE" || ! -s "$KEYSTORE" ]]; then
+    echo "Error: Signing keystore is missing, unreadable, or empty: $KEYSTORE. See README.md." >&2
+    exit 1
+fi
+if [[ -z "$KEYSTORE_PASS" && "$KEYSTORE" == "$LOCAL_KEYSTORE" && -f "$LOCAL_KEYSTORE.pass" && -r "$LOCAL_KEYSTORE.pass" ]]; then
+    IFS= read -r KEYSTORE_PASS < "$LOCAL_KEYSTORE.pass" || true
 fi
 if [[ -z "$KEYSTORE_PASS" ]]; then
-    echo "Error: Set KEYSTORE_PASS to the password for $KEYSTORE." >&2
+    echo "Error: Set KEYSTORE_PASS or configure the local release keystore password file. See README.md." >&2
     exit 1
 fi
 KEY_PASS="${KEY_PASS:-$KEYSTORE_PASS}"
-export KEYSTORE_PASS KEY_PASS
-
-if [[ ! -f "$KEYSTORE" ]]; then
-    if [[ -z "$KEYTOOL_BIN" || ! -x "$KEYTOOL_BIN" ]]; then
-        echo "Error: keytool not found; cannot generate $KEYSTORE." >&2
-        exit 1
-    fi
-    echo "Generating local debug keystore at $KEYSTORE ..."
-    (umask 077; "$KEYTOOL_BIN" -genkeypair -v \
-        -keystore "$KEYSTORE" \
-        -storepass:env KEYSTORE_PASS \
-        -alias "$KEY_ALIAS" \
-        -keypass:env KEY_PASS \
-        -keyalg RSA -keysize 2048 -validity 10000 \
-        -dname "CN=CarLauncher, OU=Dev, O=Local, L=Local, ST=Local, C=CN")
-fi
 
 # 4. Build
 BUILD_DIR="$ROOT_DIR/build/$PKG"
@@ -163,7 +137,7 @@ cp "$BUILD_DIR/base.unsigned.apk" "$BUILD_DIR/app.unsigned.apk"
 "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$BUILD_DIR/app.unsigned.apk" "$BUILD_DIR/app.aligned.apk"
 
 OUT_APK="$BUILD_DIR/CarLauncher_${PKG}.apk"
-"$BUILD_TOOLS_DIR/apksigner" sign \
+KEYSTORE_PASS="$KEYSTORE_PASS" KEY_PASS="$KEY_PASS" "$BUILD_TOOLS_DIR/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-key-alias "$KEY_ALIAS" \
     --ks-pass env:KEYSTORE_PASS \

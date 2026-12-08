@@ -50,7 +50,7 @@ CarLauncher/
 ## 构建与安装
 
 ### 环境依赖
-- JDK 11+（`javac`、`keytool`）
+- JDK 11+（`javac`）
 - Android SDK Build-Tools（`aapt2`、`d8`、`zipalign`、`apksigner`）及 Android Platform（API 35+）
 - `zip`、`adb`（可选，用于直接安装）
 
@@ -70,7 +70,30 @@ CarLauncher/
 ./build.sh --pkg com.maxmpz.audioplayer --install --serial <device_serial>
 ```
 
-> 首次构建会在项目根目录生成本地调试签名库 `debug.jks`，并把随机口令保存在 `debug.jks.pass`。两者均已加入忽略规则，应私下备份，以便用同一签名覆盖安装。已有签名库若没有口令文件，可通过环境变量 `KEYSTORE_PASS` 提供原口令；使用自有签名库时同时设置 `KEYSTORE`，并按需设置 `KEY_ALIAS` 和 `KEY_PASS`。
+本地构建默认读取 `~/.local/share/carlauncher/release-signing/release.jks` 和同目录的 `release.jks.pass`，使用别名 `carlauncher-release`。仓库维护者在该位置保存与 GitHub Actions 相同的正式签名库和口令，便可用 `./build.sh` 构建可覆盖安装正式版的 APK（包名不变，且版本号不低于已安装版本）。签名文件缺失时，构建会报错。
+
+其他开发者可设置 `KEYSTORE`、`KEYSTORE_PASS`、`KEY_ALIAS`，使用自己的签名库；如果密钥口令与签名库口令不同，再设置 `KEY_PASS`。请将签名库和口令保存在仓库之外。
+
+### 安装时提示签名冲突
+
+从旧调试版换到正式版时，如果安装提示「签名冲突」或 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，先检查同一包名是否还装在别的用户空间。即使主空间已经卸载，ColorOS 的系统分身、应用分身或工作资料里也可能留有旧版。Android 会拒绝用不同签名覆盖同一个包名。
+
+1. 连接 ADB 后，查看用户列表和该包在各用户的安装状态。在 aShellYou 里运行这些命令时，去掉 `adb shell` 前缀。
+
+   ```sh
+   adb shell pm list users
+   adb shell dumpsys package com.maxmpz.audioplayer
+   ```
+
+2. 在输出中找 `installed=true` 的 `User`，并确认对应空间里装的是旧 CarLauncher。下面以 `system_clone`（用户 `10`）为例；请把 `10` 换成实际查到的用户 ID。命令会卸载该用户空间里的旧应用和数据，请勿加 `-k` 保留数据。
+
+   ```sh
+   adb shell pm uninstall --user 10 com.maxmpz.audioplayer
+   ```
+
+3. 确认所有空间中的旧版都已卸载，再安装[最新正式版 APK](https://github.com/stlyx/carlauncher/releases/latest)。之后使用同一正式签名发布的新版可以覆盖安装。
+
+Poweramp 也使用 `com.maxmpz.audioplayer`。如果查到的是 Poweramp，请勿按上述步骤卸载。若要同时使用两者，可以用不同包名构建 CarLauncher，例如 `./build.sh --pkg com.carlauncher.app`，但可能不再享有默认包名带来的 Car+ 白名单兼容性。
 
 ### 发布正式版
 
@@ -85,7 +108,7 @@ CarLauncher/
 | `RELEASE_KEY_ALIAS` | 签名密钥别名 |
 | `RELEASE_KEY_PASSWORD` | 密钥口令；与签名库口令相同可留空 |
 
-如果还没有正式签名库，可在本地用 `keytool` 生成。使用 GitHub CLI 可直接写入编码后的 Secret：
+本仓库后续发版沿用已配置的签名 Secrets。为自己的仓库首次配置签名时，可用 `keytool` 生成签名库，用 GitHub CLI 写入编码后的 Secret：
 
 ```bash
 keytool -genkeypair -keystore release.jks -alias carlauncher-release -keyalg RSA -keysize 3072 -validity 10000
