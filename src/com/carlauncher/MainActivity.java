@@ -58,7 +58,6 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private static final String KEY_PINNED = "pinned_pkgs";
     private static final String KEY_SAME_TASK = "launch_same_task";
     private static final String KEY_LAUNCH_MODE = "launch_mode";
-    private static final String AMAP_PKG = "com.autonavi.minimap";
 
     private static final int LAUNCH_MODE_NEW_TASK = 0;
     private static final int LAUNCH_MODE_SAME_TASK = 1;
@@ -311,16 +310,6 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         topLp.bottomMargin = dp(8);
         root.addView(topBtnScroll, topLp);
 
-        // Quick launch Amap button (keeps floating lyrics attached on shared Mirage display)
-        Button amapBtn = makePillButton("高德地图", Color.parseColor("#1E6F50"), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                launchPackageDirect(AMAP_PKG, "高德地图");
-            }
-        });
-        LinearLayout.LayoutParams btnLp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        topBar.addView(amapBtn, btnLp1);
-
         lyricPanelBtn = makePillButton("歌词设置", Color.parseColor("#2E4A7D"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -329,9 +318,8 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 lyricPanelBtn.setText(lyricPanelVisible ? "收起设置" : "歌词设置");
             }
         });
-        LinearLayout.LayoutParams btnLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
-        btnLp2.leftMargin = dp(8);
-        topBar.addView(lyricPanelBtn, btnLp2);
+        LinearLayout.LayoutParams btnLp1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        topBar.addView(lyricPanelBtn, btnLp1);
 
         modeBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
@@ -990,24 +978,6 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             }
         }
         adapter.notifyDataSetChanged();
-    }
-
-    private void launchPackageDirect(String pkg, String friendlyName) {
-        try {
-            PackageManager pm = getPackageManager();
-            Intent intent = pm.getLaunchIntentForPackage(pkg);
-            if (intent == null) {
-                Toast.makeText(this, "未安装 " + friendlyName, Toast.LENGTH_SHORT).show();
-                return;
-            }
-            int displayId = getCurrentDisplayId();
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ActivityOptions opts = ActivityOptions.makeBasic();
-            opts.setLaunchDisplayId(displayId);
-            startActivity(intent, opts.toBundle());
-        } catch (Throwable t) {
-            Toast.makeText(this, "启动 " + friendlyName + " 失败: " + t.getMessage(), Toast.LENGTH_LONG).show();
-        }
     }
 
     private void launchApp(AppItem item) {
