@@ -1,26 +1,28 @@
 # Car+助手 — 免 Root 车机应用启动器 & 虚拟屏悬浮歌词条
 
-[**下载最新正式版 APK**](https://github.com/stlyx/carlauncher/releases/latest) · 在发布页的 **Assets** 中下载 `.apk` 文件。
+[**下载最新正式版 APK**](https://github.com/stlyx/carlauncher/releases/latest) · 在发布页的 **Assets** 中下载 `.apk` 文件（默认提供 `com.maxmpz.audioplayer` 标准版与 `com.netease.cloudmusic.iot` 备用包名版，后者不占用 Poweramp）。
 
-一款极轻量（~45 KB、零第三方依赖）的 Android 车载辅助工具，面向 **ColorOS Car+ 车联（CarLife / ICCOA）** 等车机投屏场景：
+一款极轻量（~55 KB、零第三方依赖）的 Android 车载辅助工具，面向 **ColorOS Car+ 车联（CarLife / ICCOA）** 等车机投屏场景：
 
-- **免 Root 在车机横屏启动任意手机应用**：支持按包名模板编译、搜索过滤、长按置顶、同屏/同栈启动切换，以及顶栏一键启动高德地图。
-- **车机虚拟屏点击穿透悬浮歌词条**：只读监听 **Apple Music**、**YouTube Music**（可切换「全部音乐」）的播放状态与进度，**不伪造 `MediaSession`、不抢媒体焦点、不暂停原播放器**，在高德地图全屏导航上方叠加半透明同步歌词。
+- **免 Root 在车机横屏启动任意手机应用**：支持按包名模板编译、搜索过滤、长按置顶、同屏/同栈/避让栏启动切换。
+- **车机虚拟屏点击穿透悬浮歌词条**：只读监听 **Apple Music**、**YouTube Music**（可切换「全部音乐」）的播放状态与进度，**不伪造 `MediaSession`、不抢媒体焦点、不暂停原播放器**，在导航等全屏应用上方叠加同步歌词。
 
 ---
 
 ## 核心特性
 
-1. **双源同步 LRC 歌词 + 本地缓存**
-   - 自动清洗 Apple Music / YT Music 曲名与歌手后缀（如 `(Official Video)`、`(feat. ...)`、`- Topic`）；
-   - 接入 **LRCLIB** 与 **网易云音乐** 双源匹配同步时间轴歌词，支持双语翻译合并；
+1. **网易云优先双源同步 LRC 歌词 + 一键换源 & 本地缓存**
+   - 自动清洗 Apple Music / YT Music 曲名与歌手后缀（如 `(Official Video)`、`(feat. ...)`、`- Topic`），过滤伴奏/翻唱/纯音乐占位结果；
+   - 默认**优先使用网易云音乐接口**匹配同步时间轴歌词（自动合并双语翻译），未命中时自动回退 **LRCLIB**，也可在设置中切换全局默认优先词源；
+   - 歌词不准确时，点击状态栏 **「换歌词源」** 即可一键在网易云、LRCLIB 及多候选版本间切换，并自动记住该曲目的选择；
    - 内存 + 磁盘双重缓存，重复听歌秒出歌词、隧道无网照常同步。
 2. **车机虚拟屏（Mirage Display）多策略挂载**
    - 在车机屏打开本应用时自动捕获当前虚拟屏 `Display`，按顺序尝试 `createWindowContext(API 31+)`、`createDisplayContext`、`Activity WindowManager` 挂载 `TYPE_APPLICATION_OVERLAY` 悬浮窗；
-   - 默认启用 `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`，**触控完全穿透**，不遮挡高德地图缩放、拖动与点选；
+   - 默认启用 `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE`，**触控完全穿透**，不遮挡导航地图缩放、拖动与点选；
    - 内置实时挂载诊断提示，可直观看到系统实际挂载的 `displayId`。
 3. **丰富可调项 & 手机屏即时预览**
-   - 支持开关悬浮歌词、监听范围切换（仅 Apple Music/YT Music 或全部音乐）、位置锚点切换（顶部 / 底部 / 中上，底部 0dp 可紧贴屏底）、上下左右微调与一键复位；
+   - 支持开关悬浮歌词、监听范围切换（仅 Apple Music/YT Music 或全部音乐）、默认词源优先级切换（网易云优先 / LRCLIB 优先）及单曲一键换源；
+   - 支持位置锚点切换（顶部 / 底部 / 中上，底部 0dp 可紧贴屏底）、上下左右微调与一键复位；
    - 支持无背景透明模式（自动开启文字黑边描边，白天地图下依然清晰）与浅/深半透明胶囊背景切换；
    - 支持单/双行切换、大字号精细调节（14–48sp ±2sp 步进 + 快捷档位）、蓝牙音频延迟偏移（±0.2s 步进，点击偏移值归零）及清空缓存；
    - 支持**手机屏预览**，不上车即可先验证歌词匹配与外观；
@@ -62,12 +64,15 @@ carlauncher/
 ./build.sh
 ```
 
-默认包名为 `com.maxmpz.audioplayer`（ColorOS Car+ 投屏白名单内且豁免竖屏兼容框的横屏应用包名之一），如需更换包名或直接通过 ADB 安装：
+默认包名为 `com.maxmpz.audioplayer`（ColorOS Car+ 投屏白名单内且豁免竖屏兼容框的横屏应用包名之一）。如果手机已安装 Poweramp，可使用 `--alt` 编译为备用白名单包名 `com.netease.cloudmusic.iot`（同样在 ColorOS Car+ 横屏虚拟屏白名单内，且不会与手机版网易云音乐 `com.netease.cloudmusic` 冲突）：
 
 ```bash
-./build.sh --pkg com.maxmpz.audioplayer --install
-# 多设备时指定序列号：
-./build.sh --pkg com.maxmpz.audioplayer --install --serial <device_serial>
+# 编译并安装默认包名 (com.maxmpz.audioplayer)
+./build.sh --install
+# 编译并安装备用包名 (com.netease.cloudmusic.iot，不占用 Poweramp)
+./build.sh --alt --install
+# 自定义任意包名或多设备指定序列号：
+./build.sh --pkg com.netease.cloudmusic.iot --install --serial <device_serial>
 ```
 
 本地构建默认读取 `~/.local/share/carlauncher/release-signing/release.jks` 和同目录的 `release.jks.pass`，使用别名 `carlauncher-release`。仓库维护者在该位置保存与 GitHub Actions 相同的正式签名库和口令，便可用 `./build.sh` 构建可覆盖安装正式版的 APK（包名不变，且版本号不低于已安装版本）。签名文件缺失时，构建会报错。
@@ -93,11 +98,14 @@ carlauncher/
 
 3. 确认所有空间中的旧版都已卸载，再安装[最新正式版 APK](https://github.com/stlyx/carlauncher/releases/latest)。之后使用同一正式签名发布的新版可以覆盖安装。
 
-Poweramp 也使用 `com.maxmpz.audioplayer`。如果查到的是 Poweramp，请勿按上述步骤卸载。若要同时使用两者，可以用不同包名构建 Car+助手，例如 `./build.sh --pkg com.carlauncher.app`，但可能不再享有默认包名带来的 Car+ 白名单兼容性。
+Poweramp 也使用 `com.maxmpz.audioplayer`。如果查到的是 Poweramp，请勿按上述步骤卸载——直接在[发布页](https://github.com/stlyx/carlauncher/releases/latest)下载备用包名版 `CarLauncher-vX.Y.Z-com.netease.cloudmusic.iot.apk`（或本地运行 `./build.sh --alt` 编译），它同样属于 ColorOS Car+ 横屏白名单包名，可与 Poweramp 及手机端网易云音乐（`com.netease.cloudmusic`）共存。
 
 ### 发布正式版
 
-[发布工作流](.github/workflows/release.yml) 由版本标签触发，将签名 APK 和 SHA-256 校验文件发布到 GitHub Releases，同时生成发布说明。正式版沿用默认包名 `com.maxmpz.audioplayer`。
+[发布工作流](.github/workflows/release.yml) 由版本标签触发，同时构建并发布两个包名的正式签名 APK 及其 SHA-256 校验文件到 GitHub Releases：
+
+- `CarLauncher-vX.Y.Z.apk`：默认包名 `com.maxmpz.audioplayer`
+- `CarLauncher-vX.Y.Z-com.netease.cloudmusic.iot.apk`：可选备用包名 `com.netease.cloudmusic.iot`（防止占用 Poweramp，同样享有 ColorOS Car+ 横屏白名单兼容性）
 
 在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置：
 
@@ -128,7 +136,7 @@ base64 < release.jks | tr -d '\n' | gh secret set RELEASE_KEYSTORE_BASE64
    - 在手机「设置 → 连接与共享 → Car+ 车联 → 投屏应用管理」中添加「Car+助手」。
 3. **车机使用**：
    - 连接车机后在车机屏打开「Car+助手」（自动捕获车机虚拟屏并挂载悬浮歌词条）；
-   - 点击顶栏 **「高德地图」**（或切回全屏高德导航），手机播放音乐即可在导航界面上方看到同步歌词。
+   - 在应用列表中打开导航或切回全屏地图，手机播放音乐即可在上方看到同步歌词；若某首歌匹配不准，点击状态栏 **「换歌词源」** 即可切换并记住新词源。
 
 ### 系统拒绝授予悬浮窗或通知读取权限
 
