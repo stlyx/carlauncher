@@ -133,8 +133,8 @@ public final class LyricPrefs {
     }
 
     public static int getBackButtonMode(Context ctx) {
-        int val = sp(ctx).getInt(KEY_BACK_MODE, BACK_MODE_AUTO);
-        return (val >= BACK_MODE_AUTO && val <= BACK_MODE_OFF) ? val : BACK_MODE_AUTO;
+        int val = sp(ctx).getInt(KEY_BACK_MODE, BACK_MODE_OFF);
+        return (val >= BACK_MODE_AUTO && val <= BACK_MODE_OFF) ? val : BACK_MODE_OFF;
     }
 
     public static void setBackButtonMode(Context ctx, int mode) {

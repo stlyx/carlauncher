@@ -793,4 +793,38 @@ final class UiKit {
         @Override public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
+
+    static final class PlayIconDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final int size;
+
+        PlayIconDrawable(int color, int sizePx) {
+            this.size = Math.max(8, sizePx);
+            paint.setStyle(Paint.Style.FILL_AND_STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(Math.max(1f, sizePx * 0.12f));
+            paint.setColor(color);
+            setBounds(0, 0, this.size, this.size);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect b = getBounds();
+            float w = b.width();
+            float h = b.height();
+            path.reset();
+            path.moveTo(b.left + w * 0.28f, b.top + h * 0.18f);
+            path.lineTo(b.left + w * 0.82f, b.top + h * 0.50f);
+            path.lineTo(b.left + w * 0.28f, b.top + h * 0.82f);
+            path.close();
+            canvas.drawPath(path, paint);
+        }
+
+        @Override public int getIntrinsicWidth() { return size; }
+        @Override public int getIntrinsicHeight() { return size; }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter cf) { paint.setColorFilter(cf); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
 }

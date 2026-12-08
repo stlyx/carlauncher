@@ -13,6 +13,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
+import android.view.KeyEvent;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -415,8 +416,10 @@ public final class LyricsEngine {
                 if (playing == null || PREFERRED_PLAYERS.contains(mc.getPackageName())) {
                     playing = mc;
                 }
-            } else if (mc.getMetadata() != null && pausedWithMeta == null) {
-                pausedWithMeta = mc;
+            } else if (mc.getMetadata() != null) {
+                if (pausedWithMeta == null || PREFERRED_PLAYERS.contains(mc.getPackageName())) {
+                    pausedWithMeta = mc;
+                }
             }
         }
         setActiveController(playing != null ? playing : pausedWithMeta);
@@ -653,6 +656,31 @@ public final class LyricsEngine {
 
     public boolean isCurrentlyPlaying() {
         return !currentTitle.isEmpty() && isPlayingState(currentPlaybackState);
+    }
+
+    public boolean isPausedTrack() {
+        return activeController != null && !currentTitle.isEmpty() && !isPlayingState(currentPlaybackState);
+    }
+
+    public boolean resumePlayback() {
+        MediaController mc = activeController;
+        if (mc == null) {
+            return false;
+        }
+        try {
+            mc.getTransportControls().play();
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "resumePlayback play() failed", t);
+            try {
+                mc.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY));
+                mc.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY));
+                return true;
+            } catch (Throwable t2) {
+                Log.w(TAG, "resumePlayback media key fallback failed", t2);
+                return false;
+            }
+        }
     }
 
     public String getTrackTitleArtist() {

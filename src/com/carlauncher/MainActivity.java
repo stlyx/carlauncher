@@ -116,6 +116,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
     private UiKit.MusicNoteDrawable musicNoteDrawable;
     private TextView mediaTrackView;
     private TextView mediaLyricView;
+    private View resumePlayBtn;
     private View switchSourceView;
     private UiKit.SwapSourceDrawable swapSourceDrawable;
 
@@ -677,6 +678,11 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
 
         mediaPill.addView(mediaTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
+        resumePlayBtn = buildResumePlayButton();
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        rpLp.leftMargin = dp(6);
+        mediaPill.addView(resumePlayBtn, rpLp);
+
         swapSourceDrawable = new UiKit.SwapSourceDrawable(UiKit.ON_SURFACE_VARIANT, dp(16));
         ImageView swapBtn = UiKit.makeIconButton(this, swapSourceDrawable, 32, Color.TRANSPARENT,
                 "切换歌词源", new View.OnClickListener() {
@@ -686,7 +692,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
                     }
                 });
         switchSourceView = swapBtn;
-        mediaPill.addView(swapBtn);
+        LinearLayout.LayoutParams swBtnLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        swBtnLp.leftMargin = dp(2);
+        mediaPill.addView(swapBtn, swBtnLp);
 
         LinearLayout.LayoutParams mediaLp = new LinearLayout.LayoutParams(0, dp(42), 1.20f);
         mediaLp.leftMargin = dp(10);
@@ -993,6 +1001,11 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
 
         card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        resumePlayBtn = buildResumePlayButton();
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        rpLp.leftMargin = dp(8);
+        card.addView(resumePlayBtn, rpLp);
+
         swapSourceDrawable = null;
         TextView swapBtn = UiKit.makeTonalButton(this, switchingSource ? "换源中…" : "换词源",
                 UiKit.SURFACE_CONTAINER_HIGH, UiKit.ON_SURFACE_VARIANT, 11.5f, 10, 14,
@@ -1005,8 +1018,23 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
         swapBtn.setEnabled(!switchingSource);
         switchSourceView = swapBtn;
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
-        sbLp.leftMargin = dp(8);
+        sbLp.leftMargin = dp(6);
         card.addView(swapBtn, sbLp);
+    }
+
+    private View buildResumePlayButton() {
+        TextView btn = UiKit.makeTonalButton(this, "继续", UiKit.SUCCESS_CONTAINER,
+                UiKit.ON_SUCCESS_CONTAINER, 11.5f, 9, 14, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerResumePlayback();
+                    }
+                });
+        btn.setCompoundDrawablesRelative(new UiKit.PlayIconDrawable(UiKit.SUCCESS, dp(12)), null, null, null);
+        btn.setCompoundDrawablePadding(dp(4));
+        btn.setContentDescription("继续播放");
+        btn.setVisibility(View.GONE);
+        return btn;
     }
 
     private void buildPortraitSearchBar(LinearLayout root, String initialQuery) {
@@ -1184,6 +1212,13 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
             Toast.makeText(this, nextPreview ? "已开启手机屏悬浮预览" : "已关闭手机屏预览", Toast.LENGTH_SHORT).show();
         }
         updateAllUi();
+    }
+
+    private void triggerResumePlayback() {
+        boolean ok = lyricsEngine.resumePlayback();
+        if (!ok) {
+            Toast.makeText(this, "无法恢复播放，请在音乐应用内点击播放", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void triggerSwitchLyricSource() {
@@ -1394,6 +1429,10 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
             mediaTrackView.setTextColor(UiKit.ON_SURFACE_MUTED);
             mediaTrackView.setTypeface(android.graphics.Typeface.DEFAULT);
             mediaLyricView.setVisibility(View.GONE);
+        }
+
+        if (resumePlayBtn != null) {
+            resumePlayBtn.setVisibility(lyricsEngine.isPausedTrack() ? View.VISIBLE : View.GONE);
         }
 
         if (switchSourceView != null) {
