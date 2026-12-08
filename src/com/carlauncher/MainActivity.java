@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -56,7 +57,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private static final String PREFS_NAME = "car_launcher_prefs";
     private static final String KEY_PINNED = "pinned_pkgs";
     private static final String KEY_SAME_TASK = "launch_same_task";
+    private static final String KEY_LAUNCH_MODE = "launch_mode";
     private static final String AMAP_PKG = "com.autonavi.minimap";
+
+    private static final int LAUNCH_MODE_NEW_TASK = 0;
+    private static final int LAUNCH_MODE_SAME_TASK = 1;
+    private static final int LAUNCH_MODE_SAFE_BOUNDS = 2;
 
     private final List<AppItem> allApps = new ArrayList<>();
     private final List<AppItem> filteredApps = new ArrayList<>();
@@ -71,8 +77,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private EditText searchBox;
     private Button modeBtn;
     private Button lyricPanelBtn;
-    private boolean sameTaskMode = false;
+    private int launchMode = LAUNCH_MODE_NEW_TASK;
     private boolean lyricPanelVisible = false;
+    private int lastInsetLeft = 0;
+    private int lastInsetTop = 0;
+    private int lastInsetRight = 0;
+    private int lastInsetBottom = 0;
 
     // Lyrics bar & settings UI
     private TextView lyricPermDiagView;
@@ -85,10 +95,16 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private Button toggleEnableBtn;
     private Button toggleScopeBtn;
     private Button posBtn;
+    private Button bgBtn;
     private Button yMinusBtn;
     private Button yPlusBtn;
+    private Button xMinusBtn;
+    private Button xPlusBtn;
+    private Button posResetBtn;
     private Button linesBtn;
+    private Button fontMinusBtn;
     private Button fontBtn;
+    private Button fontPlusBtn;
     private Button offsetMinusBtn;
     private Button offsetResetBtn;
     private Button offsetPlusBtn;
@@ -216,14 +232,21 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         if (saved != null) {
             pinnedPkgs.addAll(saved);
         }
-        sameTaskMode = sp.getBoolean(KEY_SAME_TASK, false);
+        if (sp.contains(KEY_LAUNCH_MODE)) {
+            int m = sp.getInt(KEY_LAUNCH_MODE, LAUNCH_MODE_NEW_TASK);
+            launchMode = (m >= 0 && m <= 2) ? m : LAUNCH_MODE_NEW_TASK;
+        } else {
+            launchMode = sp.getBoolean(KEY_SAME_TASK, false)
+                    ? LAUNCH_MODE_SAME_TASK : LAUNCH_MODE_NEW_TASK;
+        }
     }
 
     private void savePrefs() {
         SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         sp.edit()
                 .putStringSet(KEY_PINNED, new HashSet<>(pinnedPkgs))
-                .putBoolean(KEY_SAME_TASK, sameTaskMode)
+                .putInt(KEY_LAUNCH_MODE, launchMode)
+                .putBoolean(KEY_SAME_TASK, launchMode == LAUNCH_MODE_SAME_TASK)
                 .apply();
     }
 
@@ -255,6 +278,10 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                     insetRight = insets.getSystemWindowInsetRight();
                     insetBottom = insets.getSystemWindowInsetBottom();
                 }
+                lastInsetLeft = insetLeft;
+                lastInsetTop = insetTop;
+                lastInsetRight = insetRight;
+                lastInsetBottom = insetBottom;
                 v.setPadding(padH + insetLeft, padTop + insetTop, padH + insetRight, padBottom + insetBottom);
                 return insets;
             }
@@ -307,12 +334,21 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         modeBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                sameTaskMode = !sameTaskMode;
+                launchMode = (launchMode + 1) % 3;
                 savePrefs();
                 updateModeButtonText();
-                Toast.makeText(MainActivity.this,
-                        sameTaskMode ? "已切为同栈启动（防弹回手机）" : "已切为同屏新任务启动",
-                        Toast.LENGTH_SHORT).show();
+                String msg;
+                if (launchMode == LAUNCH_MODE_SAME_TASK) {
+                    msg = "已切为同栈启动（防弹回手机）";
+                } else if (launchMode == LAUNCH_MODE_SAFE_BOUNDS) {
+                    Rect safe = computeSafeLaunchBounds();
+                    msg = safe != null
+                            ? ("已切为避让栏启动（安全区 " + safe.left + "," + safe.top + "-" + safe.right + "," + safe.bottom + "）")
+                            : "已切为避让栏启动（当前屏无侧栏边距）";
+                } else {
+                    msg = "已切为同屏新任务启动";
+                }
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
             }
         });
         updateModeButtonText();
@@ -444,7 +480,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         cardLp.bottomMargin = dp(8);
         root.addView(lyricSettingsCard, cardLp);
 
-        // Settings Row 1: Enable, Scope, Position, Y offset
+        // Settings Row 1: Enable, Scope, Position anchor, Background style
         HorizontalScrollView row1Scroll = new HorizontalScrollView(this);
         row1Scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout row1 = new LinearLayout(this);
@@ -478,20 +514,19 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 updateLyricsUi();
             }
         });
-        yMinusBtn = makePillButton("上移", Color.parseColor("#2A3142"), new View.OnClickListener() {
+        bgBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                int delta = LyricPrefs.getPosition(MainActivity.this) == LyricPrefs.POS_BOTTOM ? 16 : -16;
-                LyricPrefs.setYOffsetDp(MainActivity.this, LyricPrefs.getYOffsetDp(MainActivity.this) + delta);
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                updateLyricsUi();
-            }
-        });
-        yPlusBtn = makePillButton("下移", Color.parseColor("#2A3142"), new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int delta = LyricPrefs.getPosition(MainActivity.this) == LyricPrefs.POS_BOTTOM ? -16 : 16;
-                LyricPrefs.setYOffsetDp(MainActivity.this, LyricPrefs.getYOffsetDp(MainActivity.this) + delta);
+                int cur = LyricPrefs.getBgAlphaPct(MainActivity.this);
+                int next;
+                if (cur > 55) {
+                    next = 0;   // Deep -> None (transparent + outline)
+                } else if (cur <= 0) {
+                    next = 45;  // None -> Light
+                } else {
+                    next = 76;  // Light -> Deep
+                }
+                LyricPrefs.setBgAlphaPct(MainActivity.this, next);
                 lyricsEngine.onSettingsChanged(MainActivity.this);
                 updateLyricsUi();
             }
@@ -500,10 +535,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         addRowBtn(row1, toggleEnableBtn, false);
         addRowBtn(row1, toggleScopeBtn, true);
         addRowBtn(row1, posBtn, true);
-        addRowBtn(row1, yMinusBtn, true);
-        addRowBtn(row1, yPlusBtn, true);
+        addRowBtn(row1, bgBtn, true);
 
-        // Settings Row 2: Lines, Font, Time Sync Offset, Clear Cache
+        // Settings Row 2: Up/Down/Left/Right fine-tuning & Reset
         HorizontalScrollView row2Scroll = new HorizontalScrollView(this);
         row2Scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout row2 = new LinearLayout(this);
@@ -515,6 +549,68 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         r2Lp.topMargin = dp(8);
         lyricSettingsCard.addView(row2Scroll, r2Lp);
 
+        yMinusBtn = makePillButton("上移", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int delta = LyricPrefs.getPosition(MainActivity.this) == LyricPrefs.POS_BOTTOM ? 10 : -10;
+                LyricPrefs.setYOffsetDp(MainActivity.this, LyricPrefs.getYOffsetDp(MainActivity.this) + delta);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+        yPlusBtn = makePillButton("下移", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int delta = LyricPrefs.getPosition(MainActivity.this) == LyricPrefs.POS_BOTTOM ? -10 : 10;
+                LyricPrefs.setYOffsetDp(MainActivity.this, LyricPrefs.getYOffsetDp(MainActivity.this) + delta);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+        xMinusBtn = makePillButton("左移", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setXOffsetDp(MainActivity.this, LyricPrefs.getXOffsetDp(MainActivity.this) - 20);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+        xPlusBtn = makePillButton("右移", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setXOffsetDp(MainActivity.this, LyricPrefs.getXOffsetDp(MainActivity.this) + 20);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+        posResetBtn = makePillButton("", Color.parseColor("#263447"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setXOffsetDp(MainActivity.this, 0);
+                LyricPrefs.setYOffsetDp(MainActivity.this, 0);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+
+        addRowBtn(row2, yMinusBtn, false);
+        addRowBtn(row2, yPlusBtn, true);
+        addRowBtn(row2, xMinusBtn, true);
+        addRowBtn(row2, xPlusBtn, true);
+        addRowBtn(row2, posResetBtn, true);
+
+        // Settings Row 3: Lines, Font (- / size / +), Time Sync Offset, Clear Cache
+        HorizontalScrollView row3Scroll = new HorizontalScrollView(this);
+        row3Scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        row3.setGravity(Gravity.CENTER_VERTICAL);
+        row3Scroll.addView(row3);
+        LinearLayout.LayoutParams r3Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        r3Lp.topMargin = dp(8);
+        lyricSettingsCard.addView(row3Scroll, r3Lp);
+
         linesBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -523,12 +619,35 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 updateLyricsUi();
             }
         });
-        fontBtn = makePillButton("", Color.parseColor("#2A3142"), new View.OnClickListener() {
+        fontMinusBtn = makePillButton("字号-", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setFontSizeSp(MainActivity.this, LyricPrefs.getFontSizeSp(MainActivity.this) - 2);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+        fontBtn = makePillButton("", Color.parseColor("#263447"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 int cur = LyricPrefs.getFontSizeSp(MainActivity.this);
-                int next = cur <= 14 ? 17 : (cur <= 17 ? 21 : 14);
+                int[] presets = new int[]{18, 24, 30, 36, 42, 48};
+                int next = presets[0];
+                for (int p : presets) {
+                    if (p > cur) {
+                        next = p;
+                        break;
+                    }
+                }
                 LyricPrefs.setFontSizeSp(MainActivity.this, next);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
+        fontPlusBtn = makePillButton("字号+", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setFontSizeSp(MainActivity.this, LyricPrefs.getFontSizeSp(MainActivity.this) + 2);
                 lyricsEngine.onSettingsChanged(MainActivity.this);
                 updateLyricsUi();
             }
@@ -544,7 +663,15 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         offsetLabelView = new TextView(this);
         offsetLabelView.setTextColor(Color.parseColor("#DCE8F8"));
         offsetLabelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        offsetLabelView.setPadding(dp(8), 0, dp(8), 0);
+        offsetLabelView.setPadding(dp(8), dp(6), dp(8), dp(6));
+        offsetLabelView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setOffsetMs(MainActivity.this, 0);
+                lyricsEngine.onSettingsChanged(MainActivity.this);
+                updateLyricsUi();
+            }
+        });
         offsetPlusBtn = makePillButton("+0.2s", Color.parseColor("#2A3142"), new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -561,12 +688,14 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             }
         });
 
-        addRowBtn(row2, linesBtn, false);
-        addRowBtn(row2, fontBtn, true);
-        addRowBtn(row2, offsetMinusBtn, true);
-        row2.addView(offsetLabelView);
-        addRowBtn(row2, offsetPlusBtn, false);
-        addRowBtn(row2, offsetResetBtn, true);
+        addRowBtn(row3, linesBtn, false);
+        addRowBtn(row3, fontMinusBtn, true);
+        addRowBtn(row3, fontBtn, true);
+        addRowBtn(row3, fontPlusBtn, true);
+        addRowBtn(row3, offsetMinusBtn, true);
+        row3.addView(offsetLabelView);
+        addRowBtn(row3, offsetPlusBtn, false);
+        addRowBtn(row3, offsetResetBtn, true);
 
         // 4. Search box
         searchBox = new EditText(this);
@@ -672,13 +801,23 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
         int pos = LyricPrefs.getPosition(this);
         String posName = pos == LyricPrefs.POS_BOTTOM ? "底部" : (pos == LyricPrefs.POS_UPPER_MID ? "中上" : "顶部");
-        posBtn.setText("位置: " + posName + " (" + LyricPrefs.getYOffsetDp(this) + "dp)");
+        posBtn.setText("位置: " + posName);
+
+        int bgAlpha = LyricPrefs.getBgAlphaPct(this);
+        String bgLabel = bgAlpha <= 0 ? "无" : (bgAlpha <= 55 ? "浅" : "深");
+        bgBtn.setText("背景: " + bgLabel);
+        bgBtn.setBackground(roundBg(
+                bgAlpha <= 0 ? Color.parseColor("#2E5C4E") : Color.parseColor("#2A3142"), 10));
+
+        int xOff = LyricPrefs.getXOffsetDp(this);
+        int yOff = LyricPrefs.getYOffsetDp(this);
+        String xStr = (xOff > 0 ? "+" : "") + xOff;
+        posResetBtn.setText("复位 X:" + xStr + " Y:" + yOff);
 
         linesBtn.setText(LyricPrefs.isTwoLines(this) ? "双行歌词" : "单行歌词");
 
         int fontSp = LyricPrefs.getFontSizeSp(this);
-        String fontLabel = fontSp <= 14 ? "小" : (fontSp <= 17 ? "中" : "大");
-        fontBtn.setText("字号: " + fontLabel);
+        fontBtn.setText(fontSp + "sp");
 
         int offMs = LyricPrefs.getOffsetMs(this);
         String sign = offMs > 0 ? "+" : "";
@@ -686,7 +825,49 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     }
 
     private void updateModeButtonText() {
-        modeBtn.setText(sameTaskMode ? "同栈" : "同屏");
+        if (launchMode == LAUNCH_MODE_SAME_TASK) {
+            modeBtn.setText("同栈");
+        } else if (launchMode == LAUNCH_MODE_SAFE_BOUNDS) {
+            modeBtn.setText("避让栏");
+        } else {
+            modeBtn.setText("同屏");
+        }
+    }
+
+    private Rect computeSafeLaunchBounds() {
+        int fullW = 0;
+        int fullH = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            Rect b = getWindowManager().getMaximumWindowMetrics().getBounds();
+            fullW = b.width();
+            fullH = b.height();
+        } else {
+            Display d = getDisplay();
+            if (d != null) {
+                DisplayMetrics real = new DisplayMetrics();
+                d.getRealMetrics(real);
+                fullW = real.widthPixels;
+                fullH = real.heightPixels;
+            }
+        }
+        if (fullW <= 0 || fullH <= 0) return null;
+        int left = lastInsetLeft;
+        int top = lastInsetTop;
+        int right = fullW - lastInsetRight;
+        int bottom = fullH - lastInsetBottom;
+        if (left == 0 && lastInsetRight == 0) {
+            int appW = getResources().getDisplayMetrics().widthPixels;
+            if (appW > 0 && appW < fullW) {
+                left = fullW - appW;
+            }
+        }
+        if (left == 0 && top == 0 && right == fullW && bottom == fullH) {
+            return null;
+        }
+        if (right - left < 200 || bottom - top < 200) {
+            return null;
+        }
+        return new Rect(left, top, right, bottom);
     }
 
     private int getCurrentDisplayId() {
@@ -798,13 +979,19 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 intent.setClassName(item.packageName, item.activityName);
             }
             int displayId = getCurrentDisplayId();
-            if (sameTaskMode) {
+            if (launchMode == LAUNCH_MODE_SAME_TASK) {
                 intent.setFlags(0);
                 startActivity(intent);
             } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 ActivityOptions opts = ActivityOptions.makeBasic();
                 opts.setLaunchDisplayId(displayId);
+                if (launchMode == LAUNCH_MODE_SAFE_BOUNDS && displayId != Display.DEFAULT_DISPLAY) {
+                    Rect safe = computeSafeLaunchBounds();
+                    if (safe != null) {
+                        opts.setLaunchBounds(safe);
+                    }
+                }
                 startActivity(intent, opts.toBundle());
             }
         } catch (Throwable t) {

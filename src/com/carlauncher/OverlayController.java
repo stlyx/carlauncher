@@ -2,8 +2,11 @@ package com.carlauncher;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
@@ -11,6 +14,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Layout;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -37,10 +42,11 @@ public final class OverlayController {
     private WindowManager attachedWm;
     private View overlayRoot;
     private LinearLayout pillContainer;
-    private TextView primaryLineView;
-    private TextView secondaryLineView;
+    private OutlinedTextView primaryLineView;
+    private OutlinedTextView secondaryLineView;
     private WindowManager.LayoutParams currentParams;
     private Context attachedContext;
+    private Display attachedDisplay;
 
     private int requestedDisplayId = Display.INVALID_DISPLAY;
     private int actualAttachedDisplayId = Display.INVALID_DISPLAY;
@@ -297,6 +303,7 @@ public final class OverlayController {
         this.attachedWm = wm;
         this.overlayRoot = root;
         this.attachedContext = ctx;
+        this.attachedDisplay = targetDisplay;
         this.currentParams = lp;
         this.attachMethod = method;
         this.lastError = "";
@@ -306,14 +313,41 @@ public final class OverlayController {
         return true;
     }
 
-    private LinearLayout buildOverlayView(Context ctx, Display targetDisplay) {
-        DisplayMetrics dm = new DisplayMetrics();
-        targetDisplay.getRealMetrics(dm);
-        int maxPillWidth = (int) (dm.widthPixels * 0.78f);
-        if (maxPillWidth < 300) {
-            maxPillWidth = (int) (ctx.getResources().getDisplayMetrics().widthPixels * 0.85f);
+    private int computeMaxPillWidth(Context ctx, Display targetDisplay) {
+        int dispWidth = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                WindowManager wm = ctx.getSystemService(WindowManager.class);
+                if (wm != null) {
+                    Rect bounds = wm.getMaximumWindowMetrics().getBounds();
+                    dispWidth = bounds.width();
+                }
+            } catch (Throwable ignored) {}
         }
+        int resWidth = ctx.getResources().getDisplayMetrics().widthPixels;
+        if (resWidth > dispWidth) {
+            dispWidth = resWidth;
+        }
+        if (dispWidth <= 0 && targetDisplay != null) {
+            DisplayMetrics dm = new DisplayMetrics();
+            targetDisplay.getRealMetrics(dm);
+            dispWidth = dm.widthPixels;
+        }
+        int maxPillWidth = (int) (dispWidth * 0.88f);
+        return Math.max(dp(ctx, 260), maxPillWidth);
+    }
 
+    private void updateMaxPillWidth(Context ctx, Display targetDisplay) {
+        int maxPillWidth = computeMaxPillWidth(ctx, targetDisplay);
+        if (primaryLineView != null) {
+            primaryLineView.setMaxWidth(maxPillWidth);
+        }
+        if (secondaryLineView != null) {
+            secondaryLineView.setMaxWidth(maxPillWidth);
+        }
+    }
+
+    private LinearLayout buildOverlayView(Context ctx, Display targetDisplay) {
         LinearLayout wrapper = new LinearLayout(ctx);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -321,27 +355,24 @@ public final class OverlayController {
         pillContainer = new LinearLayout(ctx);
         pillContainer.setOrientation(LinearLayout.VERTICAL);
         pillContainer.setGravity(Gravity.CENTER_HORIZONTAL);
-        int padH = dp(ctx, 18);
-        int padV = dp(ctx, 8);
-        pillContainer.setPadding(padH, padV, padH, padV);
-        pillContainer.setBackground(buildPillBg(ctx));
 
-        primaryLineView = new TextView(ctx);
+        int textPadH = dp(ctx, 5);
+        int textPadV = dp(ctx, 2);
+
+        primaryLineView = new OutlinedTextView(ctx);
         primaryLineView.setTextColor(Color.WHITE);
         primaryLineView.setTypeface(Typeface.DEFAULT_BOLD);
         primaryLineView.setGravity(Gravity.CENTER);
         primaryLineView.setMaxLines(2);
         primaryLineView.setEllipsize(TextUtils.TruncateAt.END);
-        primaryLineView.setMaxWidth(maxPillWidth);
-        primaryLineView.setShadowLayer(4f, 0f, 1.5f, Color.argb(210, 0, 0, 0));
+        primaryLineView.setPadding(textPadH, textPadV, textPadH, textPadV);
 
-        secondaryLineView = new TextView(ctx);
-        secondaryLineView.setTextColor(Color.parseColor("#C8DCE8F8"));
+        secondaryLineView = new OutlinedTextView(ctx);
+        secondaryLineView.setTextColor(Color.parseColor("#E0EBF8"));
         secondaryLineView.setGravity(Gravity.CENTER);
         secondaryLineView.setMaxLines(1);
         secondaryLineView.setEllipsize(TextUtils.TruncateAt.END);
-        secondaryLineView.setMaxWidth(maxPillWidth);
-        secondaryLineView.setShadowLayer(3f, 0f, 1f, Color.argb(180, 0, 0, 0));
+        secondaryLineView.setPadding(textPadH, dp(ctx, 1), textPadH, dp(ctx, 1));
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(ctx, 2);
@@ -354,17 +385,51 @@ public final class OverlayController {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         wrapper.setVisibility(View.GONE);
 
+        updateMaxPillWidth(ctx, targetDisplay);
         applyFontSettings(ctx);
+        applyBackgroundStyle(ctx);
         return wrapper;
     }
 
-    private GradientDrawable buildPillBg(Context ctx) {
-        int alpha = (int) (LyricPrefs.getBgAlphaPct(appContext) * 2.55f);
-        GradientDrawable gd = new GradientDrawable();
-        gd.setColor(Color.argb(alpha, 14, 18, 26));
-        gd.setCornerRadius(dp(ctx, 18));
-        gd.setStroke(Math.max(1, dp(ctx, 1)), Color.argb(56, 255, 255, 255));
-        return gd;
+    private void applyBackgroundStyle(Context ctx) {
+        if (pillContainer == null) return;
+        int alphaPct = LyricPrefs.getBgAlphaPct(appContext);
+        int sp = LyricPrefs.getFontSizeSp(appContext);
+        if (alphaPct <= 0) {
+            pillContainer.setBackground(null);
+            int padH = dp(ctx, 6);
+            int padV = dp(ctx, 1);
+            pillContainer.setPadding(padH, padV, padH, padV);
+            if (primaryLineView != null) {
+                float strokeW = Math.max(3f, dp(ctx, sp >= 32 ? 4 : 3));
+                primaryLineView.setOutlineStyle(true, strokeW, Color.argb(235, 0, 0, 0));
+                primaryLineView.setShadowLayer(6f, 0f, 2f, Color.argb(235, 0, 0, 0));
+            }
+            if (secondaryLineView != null) {
+                float strokeW = Math.max(2f, dp(ctx, sp >= 32 ? 3 : 2));
+                secondaryLineView.setOutlineStyle(true, strokeW, Color.argb(220, 0, 0, 0));
+                secondaryLineView.setShadowLayer(5f, 0f, 1.5f, Color.argb(220, 0, 0, 0));
+            }
+        } else {
+            int alpha = (int) (alphaPct * 2.55f);
+            GradientDrawable gd = new GradientDrawable();
+            gd.setColor(Color.argb(alpha, 14, 18, 26));
+            gd.setCornerRadius(dp(ctx, 18));
+            int strokeAlpha = Math.max(20, (int) (alphaPct * 0.75f));
+            gd.setStroke(Math.max(1, dp(ctx, 1)), Color.argb(strokeAlpha, 255, 255, 255));
+            pillContainer.setBackground(gd);
+            int padH = dp(ctx, 18);
+            int padV = dp(ctx, 6);
+            pillContainer.setPadding(padH, padV, padH, padV);
+            if (primaryLineView != null) {
+                primaryLineView.setOutlineStyle(false, 0f, Color.TRANSPARENT);
+                primaryLineView.setShadowLayer(4f, 0f, 1.5f, Color.argb(210, 0, 0, 0));
+            }
+            if (secondaryLineView != null) {
+                secondaryLineView.setOutlineStyle(false, 0f, Color.TRANSPARENT);
+                secondaryLineView.setShadowLayer(3f, 0f, 1f, Color.argb(180, 0, 0, 0));
+            }
+        }
     }
 
     private WindowManager.LayoutParams buildLayoutParams(Context ctx) {
@@ -379,6 +444,11 @@ public final class OverlayController {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 flags,
                 PixelFormat.TRANSLUCENT);
+        lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.setFitInsetsTypes(0);
+        }
         applyPositionToParams(ctx, lp);
         return lp;
     }
@@ -386,10 +456,11 @@ public final class OverlayController {
     private void applyPositionToParams(Context ctx, WindowManager.LayoutParams lp) {
         int pos = LyricPrefs.getPosition(appContext);
         int yOffDp = LyricPrefs.getYOffsetDp(appContext);
+        int xOffDp = LyricPrefs.getXOffsetDp(appContext);
         int phoneStatusExtra = (requestedDisplayId == Display.DEFAULT_DISPLAY) ? 36 : 0;
         if (pos == LyricPrefs.POS_BOTTOM) {
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-            lp.y = dp(ctx, yOffDp + 64);
+            lp.y = dp(ctx, yOffDp);
         } else if (pos == LyricPrefs.POS_UPPER_MID) {
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             lp.y = dp(ctx, yOffDp + phoneStatusExtra + 80);
@@ -397,14 +468,20 @@ public final class OverlayController {
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
             lp.y = dp(ctx, yOffDp + phoneStatusExtra);
         }
-        lp.x = 0;
+        lp.x = dp(ctx, xOffDp);
     }
 
     private void applyFontSettings(Context ctx) {
         if (primaryLineView == null || secondaryLineView == null) return;
         int sp = LyricPrefs.getFontSizeSp(appContext);
         primaryLineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        secondaryLineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, Math.max(11, sp - 4));
+        int subSp = Math.max(12, Math.round(sp * 0.72f));
+        secondaryLineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subSp);
+        LinearLayout.LayoutParams subLp = (LinearLayout.LayoutParams) secondaryLineView.getLayoutParams();
+        if (subLp != null) {
+            subLp.topMargin = dp(ctx, sp >= 30 ? 3 : 2);
+            secondaryLineView.setLayoutParams(subLp);
+        }
     }
 
     public void applyLayoutSettings() {
@@ -419,11 +496,10 @@ public final class OverlayController {
                 if (overlayRoot == null || attachedWm == null || attachedContext == null || currentParams == null) {
                     return;
                 }
+                updateMaxPillWidth(attachedContext, attachedDisplay);
                 applyPositionToParams(attachedContext, currentParams);
                 applyFontSettings(attachedContext);
-                if (pillContainer != null) {
-                    pillContainer.setBackground(buildPillBg(attachedContext));
-                }
+                applyBackgroundStyle(attachedContext);
                 applyCurrentTextToViews();
                 try {
                     attachedWm.updateViewLayout(overlayRoot, currentParams);
@@ -478,6 +554,7 @@ public final class OverlayController {
                 secondaryLineView = null;
                 attachedWm = null;
                 attachedContext = null;
+                attachedDisplay = null;
                 currentParams = null;
                 requestedDisplayId = Display.INVALID_DISPLAY;
                 actualAttachedDisplayId = Display.INVALID_DISPLAY;
@@ -524,5 +601,63 @@ public final class OverlayController {
     private static int dp(Context ctx, int val) {
         return (int) TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_DIP, val, ctx.getResources().getDisplayMetrics());
+    }
+
+    private static final class OutlinedTextView extends TextView {
+        private boolean outlineEnabled = false;
+        private float outlineWidthPx = 4f;
+        private int outlineColor = Color.argb(235, 0, 0, 0);
+
+        OutlinedTextView(Context context) {
+            super(context);
+        }
+
+        void setOutlineStyle(boolean enabled, float widthPx, int color) {
+            this.outlineEnabled = enabled;
+            this.outlineWidthPx = widthPx;
+            this.outlineColor = color;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            Layout layout = getLayout();
+            if (outlineEnabled && layout != null) {
+                TextPaint tp = getPaint();
+                Paint.Style origStyle = tp.getStyle();
+                float origStrokeWidth = tp.getStrokeWidth();
+                Paint.Join origJoin = tp.getStrokeJoin();
+                int origColor = tp.getColor();
+                float origShadowRadius = getShadowRadius();
+                float origShadowDx = getShadowDx();
+                float origShadowDy = getShadowDy();
+                int origShadowColor = getShadowColor();
+
+                int availH = getHeight() - getExtendedPaddingTop() - getExtendedPaddingBottom();
+                int extraY = Math.max(0, (availH - layout.getHeight()) / 2);
+
+                canvas.save();
+                canvas.translate(getCompoundPaddingLeft() - getScrollX(),
+                        getExtendedPaddingTop() + extraY - getScrollY());
+                tp.setStyle(Paint.Style.STROKE);
+                tp.setStrokeJoin(Paint.Join.ROUND);
+                tp.setStrokeWidth(outlineWidthPx);
+                tp.setColor(outlineColor);
+                layout.draw(canvas);
+                canvas.restore();
+
+                tp.setStyle(origStyle);
+                tp.setStrokeWidth(origStrokeWidth);
+                tp.setStrokeJoin(origJoin);
+                tp.setColor(origColor);
+                tp.clearShadowLayer();
+                super.onDraw(canvas);
+                if (origShadowRadius > 0f) {
+                    tp.setShadowLayer(origShadowRadius, origShadowDx, origShadowDy, origShadowColor);
+                }
+                return;
+            }
+            super.onDraw(canvas);
+        }
     }
 }

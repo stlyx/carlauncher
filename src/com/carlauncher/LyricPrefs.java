@@ -15,10 +15,15 @@ public final class LyricPrefs {
     private static final String KEY_ONLY_AM_YTM = "only_am_ytm";
     private static final String KEY_POSITION = "overlay_position";
     private static final String KEY_Y_OFFSET_DP = "overlay_y_offset_dp";
+    private static final String KEY_X_OFFSET_DP = "overlay_x_offset_dp";
     private static final String KEY_TWO_LINES = "overlay_two_lines";
     private static final String KEY_FONT_SP = "overlay_font_sp";
     private static final String KEY_OFFSET_MS = "lyrics_offset_ms";
     private static final String KEY_ALPHA_PCT = "overlay_alpha_pct";
+
+    public static final int MIN_FONT_SP = 14;
+    public static final int MAX_FONT_SP = 48;
+    public static final int DEFAULT_FONT_SP = 26;
 
     private LyricPrefs() {}
 
@@ -51,12 +56,21 @@ public final class LyricPrefs {
     }
 
     public static int getYOffsetDp(Context ctx) {
-        return sp(ctx).getInt(KEY_Y_OFFSET_DP, 16);
+        return sp(ctx).getInt(KEY_Y_OFFSET_DP, 8);
     }
 
     public static void setYOffsetDp(Context ctx, int dp) {
-        int clamped = Math.max(0, Math.min(260, dp));
+        int clamped = Math.max(0, Math.min(360, dp));
         sp(ctx).edit().putInt(KEY_Y_OFFSET_DP, clamped).apply();
+    }
+
+    public static int getXOffsetDp(Context ctx) {
+        return sp(ctx).getInt(KEY_X_OFFSET_DP, 0);
+    }
+
+    public static void setXOffsetDp(Context ctx, int dp) {
+        int clamped = Math.max(-520, Math.min(520, dp));
+        sp(ctx).edit().putInt(KEY_X_OFFSET_DP, clamped).apply();
     }
 
     public static boolean isTwoLines(Context ctx) {
@@ -68,11 +82,13 @@ public final class LyricPrefs {
     }
 
     public static int getFontSizeSp(Context ctx) {
-        return sp(ctx).getInt(KEY_FONT_SP, 17);
+        int raw = sp(ctx).getInt(KEY_FONT_SP, DEFAULT_FONT_SP);
+        return Math.max(MIN_FONT_SP, Math.min(MAX_FONT_SP, raw));
     }
 
     public static void setFontSizeSp(Context ctx, int spVal) {
-        sp(ctx).edit().putInt(KEY_FONT_SP, spVal).apply();
+        int clamped = Math.max(MIN_FONT_SP, Math.min(MAX_FONT_SP, spVal));
+        sp(ctx).edit().putInt(KEY_FONT_SP, clamped).apply();
     }
 
     public static int getOffsetMs(Context ctx) {
@@ -85,11 +101,12 @@ public final class LyricPrefs {
     }
 
     public static int getBgAlphaPct(Context ctx) {
-        return sp(ctx).getInt(KEY_ALPHA_PCT, 76);
+        int raw = sp(ctx).getInt(KEY_ALPHA_PCT, 76);
+        return Math.max(0, Math.min(95, raw));
     }
 
     public static void setBgAlphaPct(Context ctx, int pct) {
-        int clamped = Math.max(25, Math.min(95, pct));
+        int clamped = Math.max(0, Math.min(95, pct));
         sp(ctx).edit().putInt(KEY_ALPHA_PCT, clamped).apply();
     }
 }
