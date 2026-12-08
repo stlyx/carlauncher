@@ -679,7 +679,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
         mediaPill.addView(mediaTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         resumePlayBtn = buildResumePlayButton();
-        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(dp(28), dp(28));
         rpLp.leftMargin = dp(6);
         mediaPill.addView(resumePlayBtn, rpLp);
 
@@ -1002,7 +1002,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
         card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         resumePlayBtn = buildResumePlayButton();
-        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(dp(28), dp(28));
         rpLp.leftMargin = dp(8);
         card.addView(resumePlayBtn, rpLp);
 
@@ -1023,16 +1023,14 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
     }
 
     private View buildResumePlayButton() {
-        TextView btn = UiKit.makeTonalButton(this, "继续", UiKit.SUCCESS_CONTAINER,
-                UiKit.ON_SUCCESS_CONTAINER, 11.5f, 9, 14, new View.OnClickListener() {
+        ImageView btn = UiKit.makeIconButton(this,
+                new UiKit.PlayIconDrawable(UiKit.SUCCESS, dp(14)),
+                28, UiKit.SUCCESS_CONTAINER, "继续播放", new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         triggerResumePlayback();
                     }
                 });
-        btn.setCompoundDrawablesRelative(new UiKit.PlayIconDrawable(UiKit.SUCCESS, dp(12)), null, null, null);
-        btn.setCompoundDrawablePadding(dp(4));
-        btn.setContentDescription("继续播放");
         btn.setVisibility(View.GONE);
         return btn;
     }
