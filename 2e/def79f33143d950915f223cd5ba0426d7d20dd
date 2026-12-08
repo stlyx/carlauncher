@@ -1,0 +1,20 @@
+README.md
+  s_8e235ca4b586c4::t_aa460c47d9a303 131,140-148
+  s_8e235ca4b586c4::t_fd925957cf1345 149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "2edef79f33143d950915f223cd5ba0426d7d20dd",
+  "prompts": {},
+  "sessions": {
+    "s_8e235ca4b586c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2534b-32b5-70b3-850a-c99c4a0a9d97",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
