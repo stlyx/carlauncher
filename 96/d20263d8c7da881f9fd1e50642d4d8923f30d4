@@ -1,0 +1,28 @@
+AndroidManifest.template.xml
+  h_fd849a306d5d93 54-66
+README.md
+  h_fd849a306d5d93 8,24-28,47-49,140-141,143,147-148,151,153,157,166
+res/values/strings.xml
+  h_fd849a306d5d93 4-5
+res/xml/accessibility_back_service.xml
+  h_fd849a306d5d93 1-9
+src/com/carlauncher/BackOverlayController.java
+  h_fd849a306d5d93 1-914
+src/com/carlauncher/CarBackAccessibilityService.java
+  h_fd849a306d5d93 1-547
+src/com/carlauncher/LyricPrefs.java
+  h_fd849a306d5d93 17-20,31-34,134-173
+src/com/carlauncher/MainActivity.java
+  h_fd849a306d5d93 80-81,88,106,119,147,177-188,190-191,207-209,216,227-228,251-276,334,366,393,398,404-426,457,537-550,559-561,578-579,583,612,755-761,768,945-946,957-972,975-979,1494-1496
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "96d20263d8c7da881f9fd1e50642d4d8923f30d4",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
