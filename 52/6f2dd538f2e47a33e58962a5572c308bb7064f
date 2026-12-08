@@ -1,0 +1,14 @@
+AndroidManifest.template.xml
+  h_fd849a306d5d93 4-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "526f2dd538f2e47a33e58962a5572c308bb7064f",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
