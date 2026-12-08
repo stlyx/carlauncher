@@ -2,9 +2,12 @@ package com.carlauncher;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
@@ -38,9 +41,11 @@ import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +56,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
@@ -67,6 +73,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private final List<AppItem> filteredApps = new ArrayList<>();
     private final Set<String> pinnedPkgs = new HashSet<>();
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private LyricsEngine lyricsEngine;
@@ -76,6 +83,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     private EditText searchBox;
     private Button modeBtn;
     private Button lyricPanelBtn;
+    private Button checkUpdateBtn;
+    private File pendingInstallApk;
+    private AlertDialog activeUpdateDialog;
     private int launchMode = LAUNCH_MODE_NEW_TASK;
     private boolean lyricPanelVisible = false;
     private int lastInsetLeft = 0;
@@ -135,11 +145,19 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         updateStatusText();
         updateLyricsUi();
         loadAppsAsync();
+        Intent launchIntent = getIntent();
+        if (launchIntent != null && AppUpdater.ACTION_INSTALL_RESULT.equals(launchIntent.getAction())) {
+            handleUpdateInstallResult(launchIntent);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (intent != null && AppUpdater.ACTION_INSTALL_RESULT.equals(intent.getAction())) {
+            handleUpdateInstallResult(intent);
+            return;
+        }
         setIntent(intent);
         captureDisplayAndAttach(intent);
         updateStatusText();
@@ -154,6 +172,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         updateStatusText();
         updateGridColumns();
         updateLyricsUi();
+        if (pendingInstallApk != null && pendingInstallApk.exists()
+                && getPackageManager().canRequestPackageInstalls()) {
+            File apk = pendingInstallApk;
+            pendingInstallApk = null;
+            commitApkInstall(apk);
+        }
     }
 
     @Override
@@ -174,8 +198,10 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        dismissActiveUpdateDialog();
         lyricsEngine.setUiListener(null);
         executor.shutdownNow();
+        updateExecutor.shutdownNow();
     }
 
     @Override
@@ -356,6 +382,16 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         LinearLayout.LayoutParams btnLp4 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
         btnLp4.leftMargin = dp(8);
         topBar.addView(refreshBtn, btnLp4);
+
+        checkUpdateBtn = makePillButton("检查更新", Color.parseColor("#2A3142"), new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startCheckUpdate();
+            }
+        });
+        LinearLayout.LayoutParams btnLp5 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+        btnLp5.leftMargin = dp(8);
+        topBar.addView(checkUpdateBtn, btnLp5);
 
         // 2. Compact Lyrics Status Strip
         LinearLayout statusCard = new LinearLayout(this);
@@ -908,7 +944,329 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int displayId = getCurrentDisplayId();
         String where = displayId == Display.DEFAULT_DISPLAY ? "手机屏" : ("车机屏 #" + displayId);
-        statusView.setText(getTitle() + " · " + where + " (" + dm.widthPixels + "x" + dm.heightPixels + ")");
+        statusView.setText(getTitle() + " v" + AppUpdater.getCurrentVersionName(this)
+                + " · " + where + " (" + dm.widthPixels + "x" + dm.heightPixels + ")");
+    }
+
+    private void dismissActiveUpdateDialog() {
+        if (activeUpdateDialog != null) {
+            try {
+                if (activeUpdateDialog.isShowing()) {
+                    activeUpdateDialog.dismiss();
+                }
+            } catch (Throwable ignored) {}
+            activeUpdateDialog = null;
+        }
+    }
+
+    private void openUrlExternal(String url) {
+        if (url == null || url.isEmpty()) return;
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开浏览器: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void startCheckUpdate() {
+        if (checkUpdateBtn == null) return;
+        checkUpdateBtn.setEnabled(false);
+        checkUpdateBtn.setText("检查中…");
+        updateExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final AppUpdater.ReleaseInfo info = AppUpdater.checkLatestRelease(MainActivity.this);
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            checkUpdateBtn.setEnabled(true);
+                            checkUpdateBtn.setText("检查更新");
+                            handleCheckUpdateResult(info);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            checkUpdateBtn.setEnabled(true);
+                            checkUpdateBtn.setText("检查更新");
+                            Toast.makeText(MainActivity.this,
+                                    "检查更新失败: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void handleCheckUpdateResult(final AppUpdater.ReleaseInfo info) {
+        String curVer = AppUpdater.getCurrentVersionName(this);
+        if (!info.hasUpdate) {
+            Toast.makeText(this, "当前已是最新版本 (v" + curVer + ")", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        dismissActiveUpdateDialog();
+        if (!info.packageMatched) {
+            String msg = "当前版本: v" + curVer
+                    + "\n最新版本: " + info.tagName
+                    + "\n当前包名: " + getPackageName()
+                    + "\n\n当前包名未匹配到官方 Release 中的安装包，无法直接覆盖升级，可打开 Release 页面查看或自行编译。";
+            activeUpdateDialog = new AlertDialog.Builder(this)
+                    .setTitle("发现新版本 " + info.tagName)
+                    .setMessage(msg)
+                    .setPositiveButton("打开发布页", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            openUrlExternal(info.htmlUrl);
+                        }
+                    })
+                    .setNegativeButton("关闭", null)
+                    .show();
+            return;
+        }
+
+        StringBuilder msg = new StringBuilder();
+        msg.append("当前版本: v").append(curVer)
+                .append("\n最新版本: ").append(info.tagName)
+                .append("\n安装包: ").append(info.apkName);
+        if (info.apkSizeBytes > 0) {
+            msg.append(" (").append(AppUpdater.formatBytes(info.apkSizeBytes)).append(")");
+        }
+        if (getCurrentDisplayId() != Display.DEFAULT_DISPLAY) {
+            msg.append("\n\n提示：下载完成后系统安装确认弹窗可能会在手机端显示。");
+        }
+        if (info.releaseNotes != null && !info.releaseNotes.isEmpty()) {
+            String notes = info.releaseNotes;
+            if (notes.length() > 600) {
+                notes = notes.substring(0, 600) + "\n…";
+            }
+            msg.append("\n\n更新说明：\n").append(notes);
+        }
+
+        activeUpdateDialog = new AlertDialog.Builder(this)
+                .setTitle("发现新版本 " + info.tagName)
+                .setMessage(msg.toString())
+                .setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        startDownloadAndInstall(info);
+                    }
+                })
+                .setNeutralButton("浏览器打开", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        openUrlExternal(info.htmlUrl);
+                    }
+                })
+                .setNegativeButton("稍后", null)
+                .show();
+    }
+
+    private void startDownloadAndInstall(final AppUpdater.ReleaseInfo info) {
+        dismissActiveUpdateDialog();
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(16), dp(22), dp(8));
+
+        final TextView progressText = new TextView(this);
+        progressText.setText("正在连接 GitHub 下载 " + info.apkName + "…");
+        progressText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        box.addView(progressText);
+
+        final ProgressBar progressBar = new ProgressBar(
+                this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setIndeterminate(true);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = dp(12);
+        box.addView(progressBar, pbLp);
+
+        activeUpdateDialog = new AlertDialog.Builder(this)
+                .setTitle("正在下载 " + info.tagName)
+                .setView(box)
+                .setCancelable(false)
+                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        cancelled.set(true);
+                    }
+                })
+                .show();
+
+        final long[] lastUiUpdate = new long[]{0L};
+        updateExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final File apkFile = AppUpdater.downloadAndVerifyApk(
+                            MainActivity.this, info, cancelled,
+                            new AppUpdater.DownloadProgressListener() {
+                                @Override
+                                public void onProgress(final long downloaded, final long total) {
+                                    long now = android.os.SystemClock.uptimeMillis();
+                                    if (now - lastUiUpdate[0] < 80 && downloaded < total) {
+                                        return;
+                                    }
+                                    lastUiUpdate[0] = now;
+                                    mainHandler.post(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            if (isFinishing() || isDestroyed()) return;
+                                            if (total > 0) {
+                                                int pct = (int) Math.min(100L, (downloaded * 100L) / total);
+                                                progressBar.setIndeterminate(false);
+                                                progressBar.setProgress(pct);
+                                                progressText.setText("已下载 " + AppUpdater.formatBytes(downloaded)
+                                                        + " / " + AppUpdater.formatBytes(total) + " (" + pct + "%)");
+                                            } else {
+                                                progressText.setText("已下载 " + AppUpdater.formatBytes(downloaded));
+                                            }
+                                        }
+                                    });
+                                }
+                            });
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            dismissActiveUpdateDialog();
+                            triggerInstallWithPermissionCheck(apkFile);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            dismissActiveUpdateDialog();
+                            if (cancelled.get()) {
+                                Toast.makeText(MainActivity.this, "已取消下载", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            activeUpdateDialog = new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("下载更新失败")
+                                    .setMessage(t.getMessage() != null ? t.getMessage() : t.toString())
+                                    .setPositiveButton("重试", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                            startDownloadAndInstall(info);
+                                        }
+                                    })
+                                    .setNeutralButton("浏览器下载", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface dialog, int which) {
+                                            openUrlExternal(info.apkDownloadUrl);
+                                        }
+                                    })
+                                    .setNegativeButton("关闭", null)
+                                    .show();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    private void triggerInstallWithPermissionCheck(final File apkFile) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            pendingInstallApk = apkFile;
+            dismissActiveUpdateDialog();
+            activeUpdateDialog = new AlertDialog.Builder(this)
+                    .setTitle("需要允许安装未知应用")
+                    .setMessage("安装包已下载并校验通过。请先在系统设置中开启「允许来自此来源的应用」，返回本页后会自动继续安装。")
+                    .setPositiveButton("去授权", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            try {
+                                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:" + getPackageName()));
+                                startActivity(i);
+                            } catch (Throwable t) {
+                                Toast.makeText(MainActivity.this, "请手动在应用信息中开启「安装未知应用」权限", Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            pendingInstallApk = null;
+                        }
+                    })
+                    .show();
+            return;
+        }
+        pendingInstallApk = null;
+        commitApkInstall(apkFile);
+    }
+
+    private void commitApkInstall(final File apkFile) {
+        Toast.makeText(this, "校验通过，正在调起系统安装…", Toast.LENGTH_SHORT).show();
+        updateExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    AppUpdater.installApkViaSession(MainActivity.this, apkFile);
+                } catch (final Throwable t) {
+                    mainHandler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) return;
+                            Toast.makeText(MainActivity.this,
+                                    "调起安装失败: " + (t.getMessage() != null ? t.getMessage() : t.toString()),
+                                    Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void handleUpdateInstallResult(Intent intent) {
+        int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        String detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirm;
+            if (Build.VERSION.SDK_INT >= 33) {
+                confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+            } else {
+                confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+            }
+            if (confirm != null) {
+                try {
+                    startActivity(confirm);
+                } catch (Throwable t) {
+                    Toast.makeText(this, "打开系统安装确认失败: " + t.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            }
+        } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            AppUpdater.cleanupCachedUpdate(this);
+            Toast.makeText(this, "升级安装成功", Toast.LENGTH_LONG).show();
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            Toast.makeText(this, "已取消更新安装", Toast.LENGTH_SHORT).show();
+        } else if (status == PackageInstaller.STATUS_FAILURE_CONFLICT) {
+            dismissActiveUpdateDialog();
+            activeUpdateDialog = new AlertDialog.Builder(this)
+                    .setTitle("安装冲突")
+                    .setMessage("签名或包状态冲突，无法直接覆盖安装。请确认当前为同一正式签名版本，或检查系统分身/多用户空间是否残留旧版。\n\n"
+                            + (detail != null ? detail : ""))
+                    .setPositiveButton("知道了", null)
+                    .show();
+        } else {
+            Toast.makeText(this,
+                    "更新安装失败 (" + status + "): " + (detail != null ? detail : "未知错误"),
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void updateGridColumns() {
