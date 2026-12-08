@@ -44,8 +44,9 @@ carlauncher/
 ├── build.sh                       # 零 Gradle 一键编译/签名/安装脚本
 ├── res/                           # 图标与字符串资源
 └── src/com/carlauncher/
-    ├── MainActivity.java          # 响应式车机/手机应用启动器 UI + 悬浮设置/更新面板
-    ├── UiKit.java                 # 暗色座舱风格组件库（Ripple 胶囊、分段步进器、矢量图标、流式布局）
+    ├── MainActivity.java          # Material 3 响应式车机/手机应用启动器 UI
+    ├── SettingsSheet.java         # Material 3 分组设置弹窗（车机双栏 / 手机底部抽屉）
+    ├── UiKit.java                 # Material 3 Expressive 组件库（色阶卡片、M3 开关、分段选择器、矢量图标）
     ├── BackOverlayController.java # 车机虚拟屏左上角可拖动悬浮返回键控制
     ├── CarBackAccessibilityService.java # 无障碍返回分发与车机前台应用检测
     ├── LyricNotificationListener.java # NotificationListenerService 入口

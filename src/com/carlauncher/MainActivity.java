@@ -14,7 +14,6 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Rect;
-import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.hardware.display.DisplayManager;
@@ -60,7 +59,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-public class MainActivity extends Activity implements LyricsEngine.UiListener {
+public class MainActivity extends Activity implements LyricsEngine.UiListener, SettingsSheet.Host {
 
     private static final String PREFS_NAME = "car_launcher_prefs";
     private static final String KEY_PINNED = "pinned_pkgs";
@@ -80,52 +79,50 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
     private LyricsEngine lyricsEngine;
     private BackOverlayController backOverlay;
+    private SettingsSheet settingsSheet;
+
     private LinearLayout rootLayout;
     private AppAdapter adapter;
     private GridView gridView;
     private EditText searchBox;
     private ImageView clearSearchBtn;
 
-    // Header & primary control views
-    private TextView displayStatusChip;
-    private TextView modeBtn;
-    private TextView lyricPanelBtn;
-    private TextView backModeTopBtn;
-    private TextView checkUpdateBtn;
-    private TextView phonePreviewBtn;
-    private TextView inlineMountBtn;
+    // Header & status views
+    private TextView displaySubtitleView;
 
-    // Permission alert banner
-    private LinearLayout permAlertCard;
+    // Main-screen floating lyrics toggle (moved OUT of settings!)
+    private LinearLayout lyricsToggleTile;
+    private TextView lyricsTileTitleView;
+    private TextView lyricsTileSubView;
+    private UiKit.M3Switch mainLyricsSwitch;
+
+    // Main-screen floating back toggle
+    private LinearLayout backToggleTile;
+    private TextView backTileTitleView;
+    private TextView backTileSubView;
+    private ImageView backTileIconView;
+    private UiKit.BackArrowDrawable backArrowDrawable;
+
+    // Merged contextual Preview / Mount action
+    private TextView displayActionBtn;
+
+    // Conditional permission banner
+    private LinearLayout permBannerCard;
     private TextView grantOverlayBtn;
     private TextView grantNotifBtn;
     private TextView grantA11yBtn;
 
-    // Live media strip views
+    // Live media surface views
     private UiKit.MusicNoteDrawable musicNoteDrawable;
     private TextView mediaTrackView;
     private TextView mediaLyricView;
-    private TextView sourceBadgeView;
-    private TextView switchSourceBtn;
+    private View switchSourceView;
+    private UiKit.SwapSourceDrawable swapSourceDrawable;
 
-    // Collapsible settings drawer views
-    private View lyricSettingsContainer;
-    private TextView lyricPermDiagView;
-    private TextView toggleEnableBtn;
-    private TextView toggleScopeBtn;
-    private TextView sourcePrefBtn;
-    private TextView posBtn;
-    private TextView bgBtn;
-    private TextView posResetBtn;
-    private TextView linesBtn;
-    private TextView fontBtn;
-    private TextView offsetLabelView;
-
-    // Persistent UI state across responsive rebuilds
+    // Persistent UI state
     private File pendingInstallApk;
     private AlertDialog activeUpdateDialog;
     private int launchMode = LAUNCH_MODE_NEW_TASK;
-    private boolean lyricPanelVisible = false;
     private boolean checkingUpdate = false;
     private boolean switchingSource = false;
     private boolean builtWideLayout = false;
@@ -153,11 +150,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (getWindow() != null) {
-            getWindow().setStatusBarColor(UiKit.BG_ROOT);
-            getWindow().setNavigationBarColor(UiKit.BG_ROOT);
+            getWindow().setStatusBarColor(UiKit.SURFACE);
+            getWindow().setNavigationBarColor(UiKit.SURFACE);
         }
         lyricsEngine = LyricsEngine.getInstance(getApplicationContext());
         backOverlay = BackOverlayController.getInstance(getApplicationContext());
+        settingsSheet = new SettingsSheet(this, this);
         loadPrefs();
         buildUi("");
         captureDisplayAndAttach(getIntent());
@@ -225,15 +223,23 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         captureDisplayAndAttach(getIntent());
+        boolean wasSheetOpen = settingsSheet != null && settingsSheet.isShowing();
+        if (wasSheetOpen) {
+            settingsSheet.dismiss();
+        }
         rebuildIfLayoutChanged();
         postUpdateCarSafeInsets();
         updateGridColumns();
         updateAllUi();
+        if (wasSheetOpen && settingsSheet != null) {
+            settingsSheet.show();
+        }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (settingsSheet != null) settingsSheet.dismiss();
         dismissActiveUpdateDialog();
         lyricsEngine.setUiListener(null);
         backOverlay.setOnStateChanged(null);
@@ -247,7 +253,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         updateAllUi();
     }
 
-    private boolean isWideLayout() {
+    // =========================================================================
+    // SettingsSheet.Host implementation
+    // =========================================================================
+
+    @Override
+    public boolean isWideLayout() {
         Configuration cfg = getResources().getConfiguration();
         if (cfg.screenWidthDp > 0) {
             return cfg.screenWidthDp >= 600;
@@ -256,18 +267,92 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         return dm.density > 0f && (dm.widthPixels / dm.density) >= 600f;
     }
 
+    @Override
+    public int getLaunchMode() {
+        return launchMode;
+    }
+
+    @Override
+    public void setLaunchMode(int mode) {
+        launchMode = (mode >= 0 && mode <= 2) ? mode : LAUNCH_MODE_NEW_TASK;
+        savePrefs();
+    }
+
+    @Override
+    public String getDiagText() {
+        OverlayController oc = lyricsEngine.getOverlayController();
+        boolean hasOverlay = oc.hasOverlayPermission();
+        boolean hasNotif = lyricsEngine.hasNotificationListenerPermission();
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        return "悬浮窗:" + (hasOverlay ? "✓" : "✗")
+                + " · 通知:" + (hasNotif ? (lyricsEngine.isListenerBound() ? "✓已连" : "✓") : "✗")
+                + " · " + backOverlay.getDiagShort()
+                + "\n" + oc.getDiagSummary() + " (" + dm.widthPixels + "×" + dm.heightPixels + ")";
+    }
+
+    @Override
+    public String getVersionName() {
+        return AppUpdater.getCurrentVersionName(this);
+    }
+
+    @Override
+    public boolean isCheckingUpdate() {
+        return checkingUpdate;
+    }
+
+    @Override
+    public void onLyricsSettingsChanged() {
+        lyricsEngine.onSettingsChanged(this);
+        updateAllUi();
+    }
+
+    @Override
+    public void onSourcePrefChanged() {
+        lyricsEngine.refetchCurrentWithPreferredSource();
+        updateAllUi();
+        int pref = LyricPrefs.getPreferredSource(this);
+        Toast.makeText(this,
+                pref == LyricPrefs.SOURCE_NETEASE_FIRST ? "默认词源：网易云优先" : "默认词源：LRCLIB 优先",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onBackModeChanged() {
+        backOverlay.onSettingsChanged(this);
+        updateAllUi();
+    }
+
+    @Override
+    public void onRemountCurrentDisplay() {
+        handleMergedDisplayAction(true);
+    }
+
+    @Override
+    public void onResetBackPosition() {
+        backOverlay.resetPosition(this);
+        Toast.makeText(this, "已复位左上角返回键位置", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onClearLyricCache() {
+        lyricsEngine.clearLyricCache();
+        Toast.makeText(this, "已清空歌词缓存并重新匹配", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onCheckUpdateRequested() {
+        startCheckUpdate();
+    }
+
+    // =========================================================================
+    // LAYOUT METRICS & PREFS
+    // =========================================================================
+
     private int getScreenWidthDp() {
         Configuration cfg = getResources().getConfiguration();
         if (cfg.screenWidthDp > 0) return cfg.screenWidthDp;
         DisplayMetrics dm = getResources().getDisplayMetrics();
         return dm.density > 0f ? Math.round(dm.widthPixels / dm.density) : 360;
-    }
-
-    private int getScreenHeightDp() {
-        Configuration cfg = getResources().getConfiguration();
-        if (cfg.screenHeightDp > 0) return cfg.screenHeightDp;
-        DisplayMetrics dm = getResources().getDisplayMetrics();
-        return dm.density > 0f ? Math.round(dm.heightPixels / dm.density) : 640;
     }
 
     private void rebuildIfLayoutChanged() {
@@ -352,7 +437,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     }
 
     // =========================================================================
-    // UI CONSTRUCTION (RESPONSIVE CAR LANDSCAPE + PHONE PORTRAIT)
+    // MATERIAL 3 EXPRESSIVE UI CONSTRUCTION
     // =========================================================================
 
     private void buildUi(String initialQuery) {
@@ -363,12 +448,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         final LinearLayout root = new LinearLayout(this);
         rootLayout = root;
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UiKit.BG_ROOT);
+        root.setBackgroundColor(UiKit.SURFACE);
         root.setFocusable(true);
         root.setFocusableInTouchMode(true);
 
-        final int padH = dp(wide ? 14 : 12);
-        final int padTop = dp(wide ? 8 : 10);
+        final int padH = dp(wide ? 16 : 16);
+        final int padTop = dp(wide ? 10 : 12);
         final int padBottom = dp(6);
         root.setPadding(padH, padTop, padH, padBottom);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
@@ -401,18 +486,16 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             }
         });
 
-        createSharedControls(wide);
+        createPermissionChips();
 
         if (wide) {
-            buildWideHeader(root, initialQuery);
-            buildPermAlertBanner(root, true);
-            buildMediaStrip(root, true);
-            buildSettingsDrawer(root, true);
+            buildWideCockpitBar(root, initialQuery);
+            buildPermissionBanner(root, true);
         } else {
-            buildPortraitHeader(root);
-            buildPermAlertBanner(root, false);
-            buildMediaStrip(root, false);
-            buildSettingsDrawer(root, false);
+            buildPortraitTopAppBar(root);
+            buildPermissionBanner(root, false);
+            buildPortraitQuickTiles(root);
+            buildPortraitMediaCard(root);
             buildPortraitSearchBar(root, initialQuery);
         }
 
@@ -423,111 +506,85 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         updateGridColumns();
     }
 
-    private void createSharedControls(final boolean wide) {
-        displayStatusChip = UiKit.makePill(this, "", UiKit.STYLE_GHOST, 11, 9, 13, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleSettingsPanel();
-            }
-        });
-
-        lyricPanelBtn = UiKit.makePill(this, "", UiKit.STYLE_PRIMARY_OFF, wide ? 12 : 11,
-                wide ? 10 : 4, 10, new View.OnClickListener() {
+    private void createPermissionChips() {
+        grantOverlayBtn = UiKit.makeTonalButton(this, "悬浮窗", UiKit.WARN_CHIP, UiKit.ON_WARN_CONTAINER,
+                12f, 12, 14, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        toggleSettingsPanel();
+                        openOverlayPermissionSettings();
                     }
                 });
-
-        backModeTopBtn = UiKit.makePill(this, "", UiKit.STYLE_SUCCESS, wide ? 12 : 11,
-                wide ? 10 : 4, 10, new View.OnClickListener() {
+        grantNotifBtn = UiKit.makeTonalButton(this, "通知读取", UiKit.WARN_CHIP, UiKit.ON_WARN_CONTAINER,
+                12f, 12, 14, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        cycleBackButtonMode();
+                        openNotificationPermissionSettings();
                     }
                 });
-
-        modeBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, wide ? 12 : 11,
-                wide ? 10 : 4, 10, new View.OnClickListener() {
+        grantA11yBtn = UiKit.makeTonalButton(this, "无障碍", UiKit.WARN_CHIP, UiKit.ON_WARN_CONTAINER,
+                12f, 12, 14, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        cycleLaunchMode();
+                        openAccessibilitySettings();
                     }
                 });
-
-        checkUpdateBtn = UiKit.makePill(this, checkingUpdate ? "检查中…" : "更新",
-                UiKit.STYLE_GHOST, wide ? 12 : 11, wide ? 10 : 9, 10, new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startCheckUpdate();
-                    }
-                });
-        checkUpdateBtn.setEnabled(!checkingUpdate);
-
-        phonePreviewBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, 11,
-                wide ? 9 : 4, wide ? 8 : 10, new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        togglePhonePreview();
-                    }
-                });
-
-        inlineMountBtn = UiKit.makePill(this, "重挂载", UiKit.STYLE_WARN, 11,
-                wide ? 9 : 4, wide ? 8 : 10, new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        remountCurrentDisplay();
-                    }
-                });
-
-        grantOverlayBtn = UiKit.makePill(this, "1.悬浮窗", UiKit.STYLE_WARN, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openOverlayPermissionSettings();
-            }
-        });
-
-        grantNotifBtn = UiKit.makePill(this, "2.通知读取", UiKit.STYLE_WARN, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openNotificationPermissionSettings();
-            }
-        });
-
-        grantA11yBtn = UiKit.makePill(this, "3.无障碍", UiKit.STYLE_WARN, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openAccessibilitySettings();
-            }
-        });
-
-        switchSourceBtn = UiKit.makePill(this, switchingSource ? "换源中…" : "换词源",
-                UiKit.STYLE_NEUTRAL, 11, 9, 8, new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        triggerSwitchLyricSource();
-                    }
-                });
-        switchSourceBtn.setEnabled(!switchingSource);
     }
 
-    private View buildSearchBoxView(String initialQuery, int heightPx, String hint) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setBackground(UiKit.cardBg(this, UiKit.BG_SURFACE, UiKit.BORDER_SUBTLE, 10));
-        box.setPadding(dp(10), 0, dp(6), 0);
+    private LinearLayout buildBrandStack(boolean wide) {
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        brand.setClickable(true);
+        brand.setFocusable(true);
+        brand.setBackground(UiKit.rippleTonalBg(this, Color.TRANSPARENT, 12));
+        brand.setPadding(dp(2), dp(2), dp(6), dp(2));
+        brand.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openSettingsSheet();
+            }
+        });
+
+        TextView titleView = new TextView(this);
+        titleView.setText(getTitle());
+        titleView.setTextColor(UiKit.ON_SURFACE);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, wide ? 15.5f : 19f);
+        titleView.setTypeface(UiKit.mediumTypeface());
+        titleView.setSingleLine(true);
+        titleView.setIncludeFontPadding(false);
+        brand.addView(titleView);
+
+        displaySubtitleView = new TextView(this);
+        displaySubtitleView.setTextColor(UiKit.ON_SURFACE_VARIANT);
+        displaySubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, wide ? 10.5f : 11.5f);
+        displaySubtitleView.setSingleLine(true);
+        displaySubtitleView.setEllipsize(TextUtils.TruncateAt.END);
+        displaySubtitleView.setIncludeFontPadding(false);
+        displaySubtitleView.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(2);
+        brand.addView(displaySubtitleView, subLp);
+        return brand;
+    }
+
+    private View buildSearchBarView(String initialQuery, int heightPx, String hint) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackground(UiKit.tonalBg(this, UiKit.SURFACE_CONTAINER, 22));
+        bar.setPadding(dp(12), 0, dp(6), 0);
 
         ImageView searchIcon = new ImageView(this);
-        searchIcon.setImageDrawable(new UiKit.SearchIconDrawable(UiKit.TEXT_MUTED, dp(15)));
-        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(15), dp(15));
-        iconLp.rightMargin = dp(7);
-        box.addView(searchIcon, iconLp);
+        searchIcon.setImageDrawable(new UiKit.SearchIconDrawable(UiKit.ON_SURFACE_MUTED, dp(16)));
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        iconLp.rightMargin = dp(8);
+        bar.addView(searchIcon, iconLp);
 
         searchBox = new EditText(this);
         searchBox.setHint(hint);
-        searchBox.setHintTextColor(UiKit.TEXT_MUTED);
-        searchBox.setTextColor(UiKit.TEXT_PRIMARY);
+        searchBox.setHintTextColor(UiKit.ON_SURFACE_MUTED);
+        searchBox.setTextColor(UiKit.ON_SURFACE);
         searchBox.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         searchBox.setSingleLine(true);
         searchBox.setIncludeFontPadding(false);
@@ -537,22 +594,18 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             searchBox.setText(initialQuery);
             searchBox.setSelection(initialQuery.length());
         }
-        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        box.addView(searchBox, editLp);
+        bar.addView(searchBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        clearSearchBtn = new ImageView(this);
-        clearSearchBtn.setImageDrawable(new UiKit.ClearIconDrawable(UiKit.TEXT_SECONDARY, dp(14)));
-        clearSearchBtn.setScaleType(ImageView.ScaleType.CENTER);
-        clearSearchBtn.setBackground(UiKit.rippleCardBg(this, Color.TRANSPARENT, 0, 12));
-        clearSearchBtn.setContentDescription("清空搜索");
+        clearSearchBtn = UiKit.makeIconButton(this,
+                new UiKit.ClearIconDrawable(UiKit.ON_SURFACE_VARIANT, dp(14)),
+                28, Color.TRANSPARENT, "清空搜索", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        searchBox.setText("");
+                    }
+                });
         clearSearchBtn.setVisibility((initialQuery != null && !initialQuery.isEmpty()) ? View.VISIBLE : View.GONE);
-        clearSearchBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                searchBox.setText("");
-            }
-        });
-        box.addView(clearSearchBtn, new LinearLayout.LayoutParams(dp(26), dp(26)));
+        bar.addView(clearSearchBtn);
 
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -564,788 +617,469 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             @Override public void afterTextChanged(Editable s) {}
         });
 
-        box.setMinimumHeight(heightPx);
-        return box;
-    }
-
-    private ImageView buildRefreshIconButton(int sizePx) {
-        ImageView btn = new ImageView(this);
-        btn.setImageDrawable(new UiKit.RefreshIconDrawable(Color.parseColor("#CBD5E1"), dp(16)));
-        btn.setScaleType(ImageView.ScaleType.CENTER);
-        btn.setBackground(UiKit.rippleCardBg(this, Color.parseColor("#171E2C"), Color.parseColor("#283348"), 10));
-        btn.setContentDescription("刷新应用与悬浮状态");
-        btn.setClickable(true);
-        btn.setFocusable(true);
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                loadAppsAsync();
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                backOverlay.onSettingsChanged(MainActivity.this);
-                Toast.makeText(MainActivity.this, "已刷新应用列表与悬浮状态", Toast.LENGTH_SHORT).show();
-            }
-        });
-        btn.setLayoutParams(new LinearLayout.LayoutParams(sizePx, sizePx));
-        return btn;
+        bar.setMinimumHeight(heightPx);
+        return bar;
     }
 
     /**
-     * Wide (Car Landscape >= 600dp): Single unified cockpit toolbar combining
-     * Brand + Status Badge + Inline Search + Right Action Cluster.
+     * Car Landscape (>= 600dp): ONE unified, balanced Material 3 cockpit bar —
+     * zero second row, zero empty middle gap, zero wireframe capsules.
      */
-    private void buildWideHeader(LinearLayout root, String initialQuery) {
+    private void buildWideCockpitBar(LinearLayout root, String initialQuery) {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        barLp.bottomMargin = dp(6);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        barLp.bottomMargin = dp(10);
         root.addView(bar, barLp);
 
-        // Brand title
-        TextView titleView = new TextView(this);
-        titleView.setText(getTitle());
-        titleView.setTextColor(UiKit.TEXT_PRIMARY);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        titleView.setSingleLine(true);
-        titleView.setIncludeFontPadding(false);
-        bar.addView(titleView);
+        // 1. Brand + display subtitle
+        bar.addView(buildBrandStack(true), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Version tag on roomy landscape widths
-        if (getScreenWidthDp() >= 740) {
-            TextView verView = new TextView(this);
-            verView.setText("v" + AppUpdater.getCurrentVersionName(this));
-            verView.setTextColor(UiKit.TEXT_MUTED);
-            verView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-            verView.setSingleLine(true);
-            verView.setIncludeFontPadding(false);
-            LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            verLp.leftMargin = dp(5);
-            bar.addView(verView, verLp);
-        }
+        // 2. Center-left Live Media Surface (fills middle proportionally, zero dead gap)
+        LinearLayout mediaPill = new LinearLayout(this);
+        mediaPill.setOrientation(LinearLayout.HORIZONTAL);
+        mediaPill.setGravity(Gravity.CENTER_VERTICAL);
+        mediaPill.setBackground(UiKit.tonalBg(this, UiKit.SURFACE_CONTAINER, 22));
+        mediaPill.setPadding(dp(12), 0, dp(6), 0);
 
-        // Display & readiness chip
-        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-        chipLp.leftMargin = dp(8);
-        bar.addView(displayStatusChip, chipLp);
+        musicNoteDrawable = new UiKit.MusicNoteDrawable(UiKit.ON_SURFACE_MUTED, dp(16));
+        ImageView musicIv = new ImageView(this);
+        musicIv.setImageDrawable(musicNoteDrawable);
+        LinearLayout.LayoutParams mIconLp = new LinearLayout.LayoutParams(dp(16), dp(16));
+        mIconLp.rightMargin = dp(8);
+        mediaPill.addView(musicIv, mIconLp);
 
-        // Inline search bar filling middle space
-        View searchView = buildSearchBoxView(initialQuery, dp(34), "搜索应用或包名 · 长按置顶");
-        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-        searchLp.leftMargin = dp(10);
-        searchLp.rightMargin = dp(10);
-        bar.addView(searchView, searchLp);
-
-        // Right control cluster
-        int h = dp(34);
-        int gap = dp(6);
-
-        bar.addView(backModeTopBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h));
-
-        LinearLayout.LayoutParams modeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h);
-        modeLp.leftMargin = gap;
-        bar.addView(modeBtn, modeLp);
-
-        LinearLayout.LayoutParams settingsLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h);
-        settingsLp.leftMargin = gap;
-        bar.addView(lyricPanelBtn, settingsLp);
-
-        ImageView refreshBtn = buildRefreshIconButton(h);
-        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(h, h);
-        refLp.leftMargin = gap;
-        bar.addView(refreshBtn, refLp);
-
-        LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, h);
-        updLp.leftMargin = gap;
-        bar.addView(checkUpdateBtn, updLp);
-    }
-
-    /**
-     * Narrow (Phone Portrait < 600dp): Clean Brand/Utility row + symmetrical
-     * 4-column quick-control row with ZERO horizontal scrolling.
-     */
-    private void buildPortraitHeader(LinearLayout root) {
-        // Row 1: Brand + Version + Display Chip + Refresh + Update
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams topLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34));
-        topLp.bottomMargin = dp(8);
-        root.addView(topRow, topLp);
-
-        TextView titleView = new TextView(this);
-        titleView.setText(getTitle());
-        titleView.setTextColor(UiKit.TEXT_PRIMARY);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        titleView.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        titleView.setSingleLine(true);
-        titleView.setIncludeFontPadding(false);
-        topRow.addView(titleView);
-
-        TextView verView = new TextView(this);
-        verView.setText("v" + AppUpdater.getCurrentVersionName(this));
-        verView.setTextColor(UiKit.TEXT_MUTED);
-        verView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        verView.setSingleLine(true);
-        verView.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        verLp.leftMargin = dp(5);
-        topRow.addView(verView, verLp);
-
-        View spacer = new View(this);
-        topRow.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-        int utilH = dp(30);
-        topRow.addView(displayStatusChip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
-
-        ImageView refreshBtn = buildRefreshIconButton(utilH);
-        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(utilH, utilH);
-        refLp.leftMargin = dp(6);
-        topRow.addView(refreshBtn, refLp);
-
-        LinearLayout.LayoutParams updLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, utilH);
-        updLp.leftMargin = dp(6);
-        topRow.addView(checkUpdateBtn, updLp);
-
-        // Row 2: 4 equal-weight primary action pills (zero horizontal scroll)
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        actionRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
-        actionLp.bottomMargin = dp(8);
-        root.addView(actionRow, actionLp);
-
-        int btnH = dp(36);
-        int gap = dp(6);
-
-        actionRow.addView(lyricPanelBtn, new LinearLayout.LayoutParams(0, btnH, 1f));
-
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, btnH, 1f);
-        lp2.leftMargin = gap;
-        actionRow.addView(backModeTopBtn, lp2);
-
-        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, btnH, 1f);
-        lp3.leftMargin = gap;
-        actionRow.addView(modeBtn, lp3);
-
-        // 4th slot: phone preview on phone display, or quick remount if on narrow car window
-        LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(0, btnH, 1f);
-        lp4.leftMargin = gap;
-        actionRow.addView(phonePreviewBtn, lp4);
-
-        LinearLayout.LayoutParams lp4Alt = new LinearLayout.LayoutParams(0, btnH, 1f);
-        lp4Alt.leftMargin = gap;
-        inlineMountBtn.setVisibility(View.GONE);
-        actionRow.addView(inlineMountBtn, lp4Alt);
-    }
-
-    /**
-     * Conditional permission alert strip: automatically disappears once all
-     * required permissions are granted. Uses FlowLayout so it never scrolls horizontally.
-     */
-    private void buildPermAlertBanner(LinearLayout root, boolean wide) {
-        permAlertCard = new LinearLayout(this);
-        permAlertCard.setOrientation(LinearLayout.VERTICAL);
-        permAlertCard.setBackground(UiKit.cardBg(this, Color.parseColor("#241910"), Color.parseColor("#8A4412"), 10));
-        permAlertCard.setPadding(dp(10), dp(6), dp(10), dp(6));
-        permAlertCard.setVisibility(View.GONE);
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(wide ? 6 : 8);
-        root.addView(permAlertCard, cardLp);
-
-        UiKit.FlowLayout flow = new UiKit.FlowLayout(this, 6, 6);
-        permAlertCard.addView(flow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        TextView label = new TextView(this);
-        label.setText("待授权");
-        label.setTextColor(Color.parseColor("#FCD34D"));
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        label.setGravity(Gravity.CENTER_VERTICAL);
-        label.setIncludeFontPadding(false);
-        label.setCompoundDrawablesRelative(new UiKit.DotDrawable(UiKit.DOT_AMBER, dp(7)), null, null, null);
-        label.setCompoundDrawablePadding(dp(5));
-        flow.addView(label, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
-
-        flow.addView(grantOverlayBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
-        flow.addView(grantNotifBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
-        flow.addView(grantA11yBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28)));
-    }
-
-    /**
-     * Live Media & Lyrics strip: single sleek line in car landscape, compact 1-2 line card in portrait.
-     */
-    private void buildMediaStrip(LinearLayout root, boolean wide) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        if (wide) {
-            card.setGravity(Gravity.CENTER_VERTICAL);
-        }
-        card.setBackground(UiKit.cardBg(this, UiKit.BG_SURFACE, UiKit.BORDER_SUBTLE, 10));
-        card.setPadding(dp(10), dp(wide ? 5 : 7), dp(10), dp(wide ? 5 : 7));
-        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cardLp.bottomMargin = dp(wide ? 6 : 8);
-        root.addView(card, cardLp);
-
-        musicNoteDrawable = new UiKit.MusicNoteDrawable(UiKit.DOT_MUTED, dp(15));
-        ImageView musicIcon = new ImageView(this);
-        musicIcon.setImageDrawable(musicNoteDrawable);
+        LinearLayout mediaTextCol = new LinearLayout(this);
+        mediaTextCol.setOrientation(LinearLayout.VERTICAL);
+        mediaTextCol.setGravity(Gravity.CENTER_VERTICAL);
 
         mediaTrackView = new TextView(this);
-        mediaTrackView.setTextColor(UiKit.TEXT_PRIMARY);
+        mediaTrackView.setTextColor(UiKit.ON_SURFACE);
         mediaTrackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         mediaTrackView.setSingleLine(true);
         mediaTrackView.setEllipsize(TextUtils.TruncateAt.END);
         mediaTrackView.setIncludeFontPadding(false);
+        mediaTextCol.addView(mediaTrackView);
 
         mediaLyricView = new TextView(this);
-        mediaLyricView.setTextColor(UiKit.TEXT_LYRIC);
-        mediaLyricView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        mediaLyricView.setTextColor(UiKit.PRIMARY);
+        mediaLyricView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         mediaLyricView.setSingleLine(true);
         mediaLyricView.setEllipsize(TextUtils.TruncateAt.END);
         mediaLyricView.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams lyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lyLp.topMargin = dp(2);
+        mediaTextCol.addView(mediaLyricView, lyLp);
 
-        sourceBadgeView = new TextView(this);
-        sourceBadgeView.setTextColor(Color.parseColor("#9DB5D8"));
-        sourceBadgeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
-        sourceBadgeView.setSingleLine(true);
-        sourceBadgeView.setEllipsize(TextUtils.TruncateAt.END);
-        sourceBadgeView.setGravity(Gravity.CENTER);
-        sourceBadgeView.setIncludeFontPadding(false);
-        sourceBadgeView.setPadding(dp(7), 0, dp(7), 0);
-        sourceBadgeView.setBackground(UiKit.cardBg(this, Color.parseColor("#1D2638"), Color.parseColor("#2E3D58"), 6));
-        sourceBadgeView.setMaxWidth(dp(120));
+        mediaPill.addView(mediaTextCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
-        if (wide) {
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(15), dp(15));
-            iconLp.rightMargin = dp(7);
-            card.addView(musicIcon, iconLp);
+        swapSourceDrawable = new UiKit.SwapSourceDrawable(UiKit.ON_SURFACE_VARIANT, dp(16));
+        ImageView swapBtn = UiKit.makeIconButton(this, swapSourceDrawable, 32, Color.TRANSPARENT,
+                "切换歌词源", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerSwitchLyricSource();
+                    }
+                });
+        switchSourceView = swapBtn;
+        mediaPill.addView(swapBtn);
 
-            LinearLayout infoRow = new LinearLayout(this);
-            infoRow.setOrientation(LinearLayout.HORIZONTAL);
-            infoRow.setGravity(Gravity.CENTER_VERTICAL);
-            card.addView(infoRow, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams mediaLp = new LinearLayout.LayoutParams(0, dp(42), 1.20f);
+        mediaLp.leftMargin = dp(10);
+        bar.addView(mediaPill, mediaLp);
 
-            mediaTrackView.setMaxWidth(dp(getScreenWidthDp() >= 900 ? 290 : 210));
-            infoRow.addView(mediaTrackView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 3. Center-right M3 Search Bar (fills remaining middle balance)
+        View searchBar = buildSearchBarView(initialQuery, dp(42), "搜索应用...");
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(0, dp(42), 0.72f);
+        searchLp.leftMargin = dp(8);
+        bar.addView(searchBar, searchLp);
 
-            LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lyricLp.leftMargin = dp(8);
-            infoRow.addView(mediaLyricView, lyricLp);
+        // 4. Right Quick Controls: Lyrics M3 Switch + Back Mode + Merged Display Action + Refresh + Settings
+        int ctrlH = dp(40);
 
-            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(24));
-            badgeLp.leftMargin = dp(8);
-            card.addView(sourceBadgeView, badgeLp);
+        // 4a. Floating Lyrics Switch (moved OUT of settings!)
+        lyricsToggleTile = new LinearLayout(this);
+        lyricsToggleTile.setOrientation(LinearLayout.HORIZONTAL);
+        lyricsToggleTile.setGravity(Gravity.CENTER_VERTICAL);
+        lyricsToggleTile.setPadding(dp(11), 0, dp(7), 0);
+        lyricsToggleTile.setClickable(true);
+        lyricsToggleTile.setFocusable(true);
+        lyricsToggleTile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleLyricsEnabled();
+            }
+        });
 
-            LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            swLp.leftMargin = dp(6);
-            card.addView(switchSourceBtn, swLp);
+        lyricsTileTitleView = new TextView(this);
+        lyricsTileTitleView.setText("歌词");
+        lyricsTileTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        lyricsTileTitleView.setTypeface(UiKit.mediumTypeface());
+        lyricsTileTitleView.setSingleLine(true);
+        lyricsTileTitleView.setIncludeFontPadding(false);
+        lyricsToggleTile.addView(lyricsTileTitleView);
+        lyricsTileSubView = null;
 
-            LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            prevLp.leftMargin = dp(6);
-            card.addView(phonePreviewBtn, prevLp);
+        mainLyricsSwitch = new UiKit.M3Switch(this);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(38), dp(22));
+        swLp.leftMargin = dp(7);
+        lyricsToggleTile.addView(mainLyricsSwitch, swLp);
 
-            LinearLayout.LayoutParams mntLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            mntLp.leftMargin = dp(6);
-            card.addView(inlineMountBtn, mntLp);
-        } else {
-            LinearLayout topLine = new LinearLayout(this);
-            topLine.setOrientation(LinearLayout.HORIZONTAL);
-            topLine.setGravity(Gravity.CENTER_VERTICAL);
-            card.addView(topLine, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams ltLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctrlH);
+        ltLp.leftMargin = dp(10);
+        bar.addView(lyricsToggleTile, ltLp);
 
-            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(15), dp(15));
-            iconLp.rightMargin = dp(6);
-            topLine.addView(musicIcon, iconLp);
+        // 4b. Floating Back Button mode toggle
+        backToggleTile = new LinearLayout(this);
+        backToggleTile.setOrientation(LinearLayout.HORIZONTAL);
+        backToggleTile.setGravity(Gravity.CENTER_VERTICAL);
+        backToggleTile.setPadding(dp(10), 0, dp(11), 0);
+        backToggleTile.setClickable(true);
+        backToggleTile.setFocusable(true);
+        backToggleTile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleBackButtonMode();
+            }
+        });
 
-            topLine.addView(mediaTrackView, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        backArrowDrawable = new UiKit.BackArrowDrawable(UiKit.ON_SUCCESS_CONTAINER, dp(14));
+        backTileIconView = new ImageView(this);
+        backTileIconView.setImageDrawable(backArrowDrawable);
+        LinearLayout.LayoutParams bIconLp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        bIconLp.rightMargin = dp(5);
+        backToggleTile.addView(backTileIconView, bIconLp);
 
-            LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(23));
-            badgeLp.leftMargin = dp(6);
-            topLine.addView(sourceBadgeView, badgeLp);
+        backTileTitleView = new TextView(this);
+        backTileTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        backTileTitleView.setTypeface(UiKit.mediumTypeface());
+        backTileTitleView.setSingleLine(true);
+        backTileTitleView.setIncludeFontPadding(false);
+        backToggleTile.addView(backTileTitleView);
+        backTileSubView = null;
 
-            LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            swLp.leftMargin = dp(6);
-            topLine.addView(switchSourceBtn, swLp);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctrlH);
+        btLp.leftMargin = dp(6);
+        bar.addView(backToggleTile, btLp);
 
-            LinearLayout.LayoutParams lyricLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lyricLp.topMargin = dp(4);
-            lyricLp.leftMargin = dp(21);
-            card.addView(mediaLyricView, lyricLp);
-        }
+        // 4c. Merged contextual Preview / Mount button (auto-hides on mounted car display)
+        displayActionBtn = UiKit.makeTonalButton(this, "", UiKit.SURFACE_CONTAINER, UiKit.ON_SURFACE_VARIANT,
+                12f, 14, 20, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        handleMergedDisplayAction(false);
+                    }
+                });
+        LinearLayout.LayoutParams daLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ctrlH);
+        daLp.leftMargin = dp(6);
+        bar.addView(displayActionBtn, daLp);
+
+        // 4d. Borderless circular M3 IconButtons: Refresh & Settings
+        ImageView refreshBtn = UiKit.makeIconButton(this,
+                new UiKit.RefreshIconDrawable(UiKit.ON_SURFACE_VARIANT, dp(19)),
+                38, Color.TRANSPARENT, "刷新", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerRefreshAll();
+                    }
+                });
+        LinearLayout.LayoutParams refLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        refLp.leftMargin = dp(4);
+        bar.addView(refreshBtn, refLp);
+
+        ImageView settingsBtn = UiKit.makeIconButton(this,
+                new UiKit.SettingsGearDrawable(UiKit.ON_SURFACE, dp(19)),
+                38, Color.TRANSPARENT, "设置", new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        openSettingsSheet();
+                    }
+                });
+        bar.addView(settingsBtn, new LinearLayout.LayoutParams(dp(38), dp(38)));
     }
 
     /**
-     * Collapsible Settings Drawer: logically grouped with segmented controls
-     * and FlowLayout wrapping (zero horizontal scroll in both modes).
+     * Phone Portrait (< 600dp): Material 3 Top App Bar + 2 Quick Setting Tiles +
+     * Media Card + Pill Search Bar — zero horizontal scroll, zero wireframe boxes.
      */
-    private void buildSettingsDrawer(LinearLayout root, boolean wide) {
-        int maxDrawerH = dp(wide ? Math.max(150, Math.min(220, getScreenHeightDp() / 2)) : 340);
-        UiKit.MaxHeightScrollView scroll = new UiKit.MaxHeightScrollView(this, maxDrawerH);
-        scroll.setVisibility(lyricPanelVisible ? View.VISIBLE : View.GONE);
-        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+    private void buildPortraitTopAppBar(LinearLayout root) {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        scrollLp.bottomMargin = dp(wide ? 6 : 8);
-        root.addView(scroll, scrollLp);
-        lyricSettingsContainer = scroll;
+        barLp.bottomMargin = dp(12);
+        root.addView(bar, barLp);
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(UiKit.cardBg(this, UiKit.BG_PANEL, UiKit.BORDER_PANEL, 12));
-        card.setPadding(dp(10), dp(8), dp(10), dp(8));
-        scroll.addView(card, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        bar.addView(buildBrandStack(false), new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        // 1. Diagnostics readout + Maintenance buttons
-        lyricPermDiagView = new TextView(this);
-        lyricPermDiagView.setTextColor(Color.parseColor("#8CA6CC"));
-        lyricPermDiagView.setTextSize(TypedValue.COMPLEX_UNIT_SP, wide ? 11.5f : 11f);
-        lyricPermDiagView.setIncludeFontPadding(false);
-        if (wide) {
-            lyricPermDiagView.setSingleLine(true);
-            lyricPermDiagView.setEllipsize(TextUtils.TruncateAt.END);
-        } else {
-            lyricPermDiagView.setMaxLines(2);
-            lyricPermDiagView.setEllipsize(TextUtils.TruncateAt.END);
-        }
-
-        TextView drawerMountBtn = UiKit.makePill(this, "挂载当前屏", UiKit.STYLE_GHOST, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                remountCurrentDisplay();
-            }
-        });
-        TextView backResetPosBtn = UiKit.makePill(this, "复位返回键", UiKit.STYLE_GHOST, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                backOverlay.resetPosition(MainActivity.this);
-                Toast.makeText(MainActivity.this, "已复位左上角返回键位置", Toast.LENGTH_SHORT).show();
-            }
-        });
-        TextView clearCacheBtn = UiKit.makePill(this, "清歌词缓存", UiKit.STYLE_DANGER, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                lyricsEngine.clearLyricCache();
-                Toast.makeText(MainActivity.this, "已清空歌词缓存并重新匹配", Toast.LENGTH_SHORT).show();
-            }
-        });
-
-        // Core toggles
-        toggleEnableBtn = UiKit.makePill(this, "", UiKit.STYLE_SUCCESS, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                LyricPrefs.setEnabled(MainActivity.this, !LyricPrefs.isEnabled(MainActivity.this));
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                updateAllUi();
-            }
-        });
-        toggleScopeBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                LyricPrefs.setOnlyAppleAndYt(MainActivity.this, !LyricPrefs.isOnlyAppleAndYt(MainActivity.this));
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                updateAllUi();
-            }
-        });
-        sourcePrefBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int cur = LyricPrefs.getPreferredSource(MainActivity.this);
-                int next = (cur == LyricPrefs.SOURCE_NETEASE_FIRST)
-                        ? LyricPrefs.SOURCE_LRCLIB_FIRST : LyricPrefs.SOURCE_NETEASE_FIRST;
-                LyricPrefs.setPreferredSource(MainActivity.this, next);
-                lyricsEngine.refetchCurrentWithPreferredSource();
-                updateAllUi();
-                Toast.makeText(MainActivity.this,
-                        next == LyricPrefs.SOURCE_NETEASE_FIRST ? "默认词源: 网易云优先" : "默认词源: LRCLIB 优先",
-                        Toast.LENGTH_SHORT).show();
-            }
-        });
-        linesBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                LyricPrefs.setTwoLines(MainActivity.this, !LyricPrefs.isTwoLines(MainActivity.this));
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                updateAllUi();
-            }
-        });
-        posBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int next = (LyricPrefs.getPosition(MainActivity.this) + 1) % 3;
-                LyricPrefs.setPosition(MainActivity.this, next);
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                updateAllUi();
-            }
-        });
-        bgBtn = UiKit.makePill(this, "", UiKit.STYLE_NEUTRAL, 11, 9, 8, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int cur = LyricPrefs.getBgAlphaPct(MainActivity.this);
-                int next = (cur > 55) ? 0 : (cur <= 0 ? 45 : 76);
-                LyricPrefs.setBgAlphaPct(MainActivity.this, next);
-                lyricsEngine.onSettingsChanged(MainActivity.this);
-                updateAllUi();
-            }
-        });
-
-        int segH = dp(30);
-
-        // Segmented Font Stepper: [ A- | 26sp | A+ ]
-        LinearLayout fontStepper = UiKit.makeSegmentedContainer(this, segH);
-        TextView fontMinus = UiKit.makeSegmentButton(this, "字-", UiKit.TEXT_PRIMARY, 11, 34, 8, true, false,
-                new View.OnClickListener() {
+        // Merged contextual Preview / Mount tonal button
+        displayActionBtn = UiKit.makeTonalButton(this, "", UiKit.SURFACE_CONTAINER, UiKit.ON_SURFACE,
+                12f, 14, 17, new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        LyricPrefs.setFontSizeSp(MainActivity.this, LyricPrefs.getFontSizeSp(MainActivity.this) - 2);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
+                        handleMergedDisplayAction(false);
                     }
                 });
-        fontBtn = UiKit.makeSegmentButton(this, "", UiKit.TEXT_LYRIC, 11, 46, 8, false, false,
-                new View.OnClickListener() {
+        LinearLayout.LayoutParams daLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        daLp.rightMargin = dp(4);
+        bar.addView(displayActionBtn, daLp);
+
+        ImageView refreshBtn = UiKit.makeIconButton(this,
+                new UiKit.RefreshIconDrawable(UiKit.ON_SURFACE_VARIANT, dp(19)),
+                38, Color.TRANSPARENT, "刷新", new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        int cur = LyricPrefs.getFontSizeSp(MainActivity.this);
-                        int[] presets = new int[]{18, 24, 30, 36, 42, 48};
-                        int next = presets[0];
-                        for (int p : presets) {
-                            if (p > cur) {
-                                next = p;
-                                break;
-                            }
-                        }
-                        LyricPrefs.setFontSizeSp(MainActivity.this, next);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
+                        triggerRefreshAll();
                     }
                 });
-        TextView fontPlus = UiKit.makeSegmentButton(this, "字+", UiKit.TEXT_PRIMARY, 11, 34, 8, false, true,
-                new View.OnClickListener() {
+        bar.addView(refreshBtn);
+
+        ImageView settingsBtn = UiKit.makeIconButton(this,
+                new UiKit.SettingsGearDrawable(UiKit.ON_SURFACE, dp(20)),
+                38, Color.TRANSPARENT, "设置", new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        LyricPrefs.setFontSizeSp(MainActivity.this, LyricPrefs.getFontSizeSp(MainActivity.this) + 2);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
+                        openSettingsSheet();
                     }
                 });
-        fontStepper.addView(fontMinus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        fontStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-        fontStepper.addView(fontBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        fontStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-        fontStepper.addView(fontPlus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Segmented Time Sync Stepper: [ -0.2s | 0.0s | +0.2s ]
-        LinearLayout syncStepper = UiKit.makeSegmentedContainer(this, segH);
-        TextView offsetMinus = UiKit.makeSegmentButton(this, "-0.2s", UiKit.TEXT_PRIMARY, 11, 44, 7, true, false,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        LyricPrefs.setOffsetMs(MainActivity.this, LyricPrefs.getOffsetMs(MainActivity.this) - 200);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        offsetLabelView = UiKit.makeSegmentButton(this, "", UiKit.TEXT_LYRIC, 11, 56, 7, false, false,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        LyricPrefs.setOffsetMs(MainActivity.this, 0);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        TextView offsetPlus = UiKit.makeSegmentButton(this, "+0.2s", UiKit.TEXT_PRIMARY, 11, 44, 7, false, true,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        LyricPrefs.setOffsetMs(MainActivity.this, LyricPrefs.getOffsetMs(MainActivity.this) + 200);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        syncStepper.addView(offsetMinus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        syncStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-        syncStepper.addView(offsetLabelView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        syncStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-        syncStepper.addView(offsetPlus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // Segmented Position Nudge: [ ↑ | ↓ | ← | → | 复位 X:0 Y:8 ]
-        LinearLayout posStepper = UiKit.makeSegmentedContainer(this, segH);
-        TextView yMinus = UiKit.makeSegmentButton(this, "↑", UiKit.TEXT_PRIMARY, 13, 34, 8, true, false,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        int delta = LyricPrefs.getPosition(MainActivity.this) == LyricPrefs.POS_BOTTOM ? 10 : -10;
-                        LyricPrefs.setYOffsetDp(MainActivity.this, LyricPrefs.getYOffsetDp(MainActivity.this) + delta);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        TextView yPlus = UiKit.makeSegmentButton(this, "↓", UiKit.TEXT_PRIMARY, 13, 34, 8, false, false,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        int delta = LyricPrefs.getPosition(MainActivity.this) == LyricPrefs.POS_BOTTOM ? -10 : 10;
-                        LyricPrefs.setYOffsetDp(MainActivity.this, LyricPrefs.getYOffsetDp(MainActivity.this) + delta);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        TextView xMinus = UiKit.makeSegmentButton(this, "←", UiKit.TEXT_PRIMARY, 13, 34, 8, false, false,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        LyricPrefs.setXOffsetDp(MainActivity.this, LyricPrefs.getXOffsetDp(MainActivity.this) - 20);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        TextView xPlus = UiKit.makeSegmentButton(this, "→", UiKit.TEXT_PRIMARY, 13, 34, 8, false, false,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        LyricPrefs.setXOffsetDp(MainActivity.this, LyricPrefs.getXOffsetDp(MainActivity.this) + 20);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-        posResetBtn = UiKit.makeSegmentButton(this, "", UiKit.TEXT_LYRIC, 11, 76, 8, false, true,
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        LyricPrefs.setXOffsetDp(MainActivity.this, 0);
-                        LyricPrefs.setYOffsetDp(MainActivity.this, 0);
-                        lyricsEngine.onSettingsChanged(MainActivity.this);
-                        updateAllUi();
-                    }
-                });
-
-        if (wide) {
-            posStepper.addView(yMinus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(yPlus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(xMinus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(xPlus, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(posResetBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-            // Wide Row 1: Diag summary (left) + Maintenance pills (right)
-            LinearLayout diagRow = new LinearLayout(this);
-            diagRow.setOrientation(LinearLayout.HORIZONTAL);
-            diagRow.setGravity(Gravity.CENTER_VERTICAL);
-            card.addView(diagRow, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            diagRow.addView(lyricPermDiagView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            LinearLayout.LayoutParams m1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            m1.leftMargin = dp(8);
-            diagRow.addView(drawerMountBtn, m1);
-            LinearLayout.LayoutParams m2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            m2.leftMargin = dp(6);
-            diagRow.addView(backResetPosBtn, m2);
-            LinearLayout.LayoutParams m3 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(26));
-            m3.leftMargin = dp(6);
-            diagRow.addView(clearCacheBtn, m3);
-
-            // Subtle divider
-            View div = new View(this);
-            div.setBackgroundColor(UiKit.BORDER_SUBTLE);
-            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-            divLp.topMargin = dp(7);
-            divLp.bottomMargin = dp(7);
-            card.addView(div, divLp);
-
-            // Wide Row 2: Core toggles (FlowLayout, weight=1) + Font Stepper (right)
-            LinearLayout row2 = new LinearLayout(this);
-            row2.setOrientation(LinearLayout.HORIZONTAL);
-            row2.setGravity(Gravity.CENTER_VERTICAL);
-            card.addView(row2, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            UiKit.FlowLayout toggleFlow = new UiKit.FlowLayout(this, 6, 6);
-            toggleFlow.addView(toggleEnableBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(toggleScopeBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(sourcePrefBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(linesBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(posBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(bgBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            row2.addView(toggleFlow, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-            LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH);
-            fLp.leftMargin = dp(8);
-            row2.addView(fontStepper, fLp);
-
-            // Wide Row 3: Position Nudge (left) + Time Sync (right)
-            LinearLayout row3 = new LinearLayout(this);
-            row3.setOrientation(LinearLayout.HORIZONTAL);
-            row3.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams r3Lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            r3Lp.topMargin = dp(7);
-            card.addView(row3, r3Lp);
-
-            TextView posTag = makeSectionTag("微调");
-            LinearLayout.LayoutParams ptLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ptLp.rightMargin = dp(6);
-            row3.addView(posTag, ptLp);
-            row3.addView(posStepper, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-
-            View flexGap = new View(this);
-            row3.addView(flexGap, new LinearLayout.LayoutParams(0, 1, 1f));
-
-            TextView syncTag = makeSectionTag("同步");
-            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            stLp.leftMargin = dp(8);
-            stLp.rightMargin = dp(6);
-            row3.addView(syncTag, stLp);
-            row3.addView(syncStepper, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-        } else {
-            // Portrait: Swiss-grid aligned rows (ZERO horizontal scroll, zero ragged rows)
-            card.addView(lyricPermDiagView, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            View div = new View(this);
-            div.setBackgroundColor(UiKit.BORDER_SUBTLE);
-            LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-            divLp.topMargin = dp(6);
-            divLp.bottomMargin = dp(7);
-            card.addView(div, divLp);
-
-            // Row 1: Core lyrics behavior pills
-            UiKit.FlowLayout toggleFlow = new UiKit.FlowLayout(this, 6, 6);
-            toggleFlow.addView(toggleEnableBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(toggleScopeBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(sourcePrefBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            toggleFlow.addView(linesBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            card.addView(toggleFlow, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-            // Row 2: Position + Background (left) & Font Stepper (right)
-            LinearLayout styleRow = new LinearLayout(this);
-            styleRow.setOrientation(LinearLayout.HORIZONTAL);
-            styleRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, segH);
-            srLp.topMargin = dp(7);
-            card.addView(styleRow, srLp);
-
-            styleRow.addView(posBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH));
-            LinearLayout.LayoutParams bgLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH);
-            bgLp.leftMargin = dp(6);
-            styleRow.addView(bgBtn, bgLp);
-
-            View styleSpacer = new View(this);
-            styleRow.addView(styleSpacer, new LinearLayout.LayoutParams(0, 1, 1f));
-
-            LinearLayout.LayoutParams fontLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, segH);
-            fontLp.leftMargin = dp(6);
-            styleRow.addView(fontStepper, fontLp);
-
-            // Row 3: Full-width position nudge bar
-            posStepper.addView(yMinus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(yPlus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(xMinus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(xPlus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            posStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            posStepper.addView(posResetBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 2.5f));
-            LinearLayout.LayoutParams posLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, segH);
-            posLp.topMargin = dp(7);
-            card.addView(posStepper, posLp);
-
-            // Row 4: Full-width time sync row
-            LinearLayout syncRow = new LinearLayout(this);
-            syncRow.setOrientation(LinearLayout.HORIZONTAL);
-            syncRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams syncRowLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, segH);
-            syncRowLp.topMargin = dp(7);
-            card.addView(syncRow, syncRowLp);
-
-            TextView syncTag = makeSectionTag("歌词同步");
-            LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            stLp.rightMargin = dp(8);
-            syncRow.addView(syncTag, stLp);
-
-            // Make sync stepper segments fill remaining width cleanly
-            syncStepper.removeAllViews();
-            syncStepper.addView(offsetMinus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            syncStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            syncStepper.addView(offsetLabelView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.3f));
-            syncStepper.addView(UiKit.makeVerticalDivider(this, dp(16)));
-            syncStepper.addView(offsetPlus, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            syncRow.addView(syncStepper, new LinearLayout.LayoutParams(0, segH, 1f));
-
-            // Row 5: 3 equal-width maintenance actions
-            LinearLayout maintRow = new LinearLayout(this);
-            maintRow.setOrientation(LinearLayout.HORIZONTAL);
-            maintRow.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams mfLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(30));
-            mfLp.topMargin = dp(7);
-            card.addView(maintRow, mfLp);
-
-            maintRow.addView(drawerMountBtn, new LinearLayout.LayoutParams(0, dp(30), 1f));
-            LinearLayout.LayoutParams mr2 = new LinearLayout.LayoutParams(0, dp(30), 1f);
-            mr2.leftMargin = dp(6);
-            maintRow.addView(backResetPosBtn, mr2);
-            LinearLayout.LayoutParams mr3 = new LinearLayout.LayoutParams(0, dp(30), 1f);
-            mr3.leftMargin = dp(6);
-            maintRow.addView(clearCacheBtn, mr3);
-        }
+        bar.addView(settingsBtn);
     }
 
-    private TextView makeSectionTag(String label) {
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setTextColor(UiKit.TEXT_MUTED);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        tv.setSingleLine(true);
-        tv.setIncludeFontPadding(false);
-        return tv;
+    private void buildPortraitQuickTiles(LinearLayout root) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(58));
+        rowLp.bottomMargin = dp(10);
+        root.addView(row, rowLp);
+
+        // Tile 1: Floating Lyrics (with real M3 Switch!)
+        lyricsToggleTile = new LinearLayout(this);
+        lyricsToggleTile.setOrientation(LinearLayout.HORIZONTAL);
+        lyricsToggleTile.setGravity(Gravity.CENTER_VERTICAL);
+        lyricsToggleTile.setPadding(dp(14), 0, dp(12), 0);
+        lyricsToggleTile.setClickable(true);
+        lyricsToggleTile.setFocusable(true);
+        lyricsToggleTile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleLyricsEnabled();
+            }
+        });
+
+        LinearLayout lText = new LinearLayout(this);
+        lText.setOrientation(LinearLayout.VERTICAL);
+        lyricsTileTitleView = new TextView(this);
+        lyricsTileTitleView.setText("悬浮歌词");
+        lyricsTileTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        lyricsTileTitleView.setTypeface(UiKit.mediumTypeface());
+        lyricsTileTitleView.setSingleLine(true);
+        lyricsTileTitleView.setIncludeFontPadding(false);
+        lText.addView(lyricsTileTitleView);
+
+        lyricsTileSubView = new TextView(this);
+        lyricsTileSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        lyricsTileSubView.setSingleLine(true);
+        lyricsTileSubView.setEllipsize(TextUtils.TruncateAt.END);
+        lyricsTileSubView.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lsLp.topMargin = dp(3);
+        lText.addView(lyricsTileSubView, lsLp);
+
+        lyricsToggleTile.addView(lText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        mainLyricsSwitch = new UiKit.M3Switch(this);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(42), dp(24));
+        swLp.leftMargin = dp(6);
+        lyricsToggleTile.addView(mainLyricsSwitch, swLp);
+
+        row.addView(lyricsToggleTile, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        // Tile 2: Floating Back Button
+        backToggleTile = new LinearLayout(this);
+        backToggleTile.setOrientation(LinearLayout.HORIZONTAL);
+        backToggleTile.setGravity(Gravity.CENTER_VERTICAL);
+        backToggleTile.setPadding(dp(14), 0, dp(12), 0);
+        backToggleTile.setClickable(true);
+        backToggleTile.setFocusable(true);
+        backToggleTile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cycleBackButtonMode();
+            }
+        });
+
+        LinearLayout bText = new LinearLayout(this);
+        bText.setOrientation(LinearLayout.VERTICAL);
+        backTileTitleView = new TextView(this);
+        backTileTitleView.setText("悬浮返回");
+        backTileTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        backTileTitleView.setTypeface(UiKit.mediumTypeface());
+        backTileTitleView.setSingleLine(true);
+        backTileTitleView.setIncludeFontPadding(false);
+        bText.addView(backTileTitleView);
+
+        backTileSubView = new TextView(this);
+        backTileSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        backTileSubView.setSingleLine(true);
+        backTileSubView.setEllipsize(TextUtils.TruncateAt.END);
+        backTileSubView.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams bsLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bsLp.topMargin = dp(3);
+        bText.addView(backTileSubView, bsLp);
+
+        backToggleTile.addView(bText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        backArrowDrawable = new UiKit.BackArrowDrawable(UiKit.ON_SUCCESS_CONTAINER, dp(16));
+        backTileIconView = new ImageView(this);
+        backTileIconView.setImageDrawable(backArrowDrawable);
+        backTileIconView.setScaleType(ImageView.ScaleType.CENTER);
+        LinearLayout.LayoutParams biLp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        biLp.leftMargin = dp(6);
+        backToggleTile.addView(backTileIconView, biLp);
+
+        LinearLayout.LayoutParams rightTileLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        rightTileLp.leftMargin = dp(10);
+        row.addView(backToggleTile, rightTileLp);
+    }
+
+    private void buildPortraitMediaCard(LinearLayout root) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(UiKit.tonalBg(this, UiKit.SURFACE_CONTAINER, 18));
+        card.setPadding(dp(12), dp(10), dp(10), dp(10));
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.bottomMargin = dp(10);
+        root.addView(card, cardLp);
+
+        musicNoteDrawable = new UiKit.MusicNoteDrawable(UiKit.ON_SURFACE_MUTED, dp(17));
+        ImageView musicIv = new ImageView(this);
+        musicIv.setImageDrawable(musicNoteDrawable);
+        LinearLayout.LayoutParams mIconLp = new LinearLayout.LayoutParams(dp(17), dp(17));
+        mIconLp.rightMargin = dp(10);
+        card.addView(musicIv, mIconLp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        mediaTrackView = new TextView(this);
+        mediaTrackView.setTextColor(UiKit.ON_SURFACE);
+        mediaTrackView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        mediaTrackView.setSingleLine(true);
+        mediaTrackView.setEllipsize(TextUtils.TruncateAt.END);
+        mediaTrackView.setIncludeFontPadding(false);
+        col.addView(mediaTrackView);
+
+        mediaLyricView = new TextView(this);
+        mediaLyricView.setTextColor(UiKit.PRIMARY);
+        mediaLyricView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        mediaLyricView.setSingleLine(true);
+        mediaLyricView.setEllipsize(TextUtils.TruncateAt.END);
+        mediaLyricView.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams lyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lyLp.topMargin = dp(3);
+        col.addView(mediaLyricView, lyLp);
+
+        card.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        swapSourceDrawable = null;
+        TextView swapBtn = UiKit.makeTonalButton(this, switchingSource ? "换源中…" : "换词源",
+                UiKit.SURFACE_CONTAINER_HIGH, UiKit.ON_SURFACE_VARIANT, 11.5f, 10, 14,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        triggerSwitchLyricSource();
+                    }
+                });
+        swapBtn.setEnabled(!switchingSource);
+        switchSourceView = swapBtn;
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(28));
+        sbLp.leftMargin = dp(8);
+        card.addView(swapBtn, sbLp);
     }
 
     private void buildPortraitSearchBar(LinearLayout root, String initialQuery) {
-        View searchView = buildSearchBoxView(initialQuery, dp(38), "搜索应用名或包名（长按图标置顶）");
+        View searchBar = buildSearchBarView(initialQuery, dp(42), "搜索应用名或包名（长按置顶）");
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
-        lp.bottomMargin = dp(8);
-        root.addView(searchView, lp);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        lp.bottomMargin = dp(10);
+        root.addView(searchBar, lp);
+    }
+
+    /**
+     * Conditional Material 3 Banner: disappears cleanly once required permissions are active.
+     * In car landscape: message on left + actions aligned right (balanced, zero gap).
+     */
+    private void buildPermissionBanner(LinearLayout root, boolean wide) {
+        permBannerCard = new LinearLayout(this);
+        permBannerCard.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (wide) {
+            permBannerCard.setGravity(Gravity.CENTER_VERTICAL);
+        }
+        permBannerCard.setBackground(UiKit.tonalBg(this, UiKit.WARN_CONTAINER, 16));
+        permBannerCard.setPadding(dp(12), dp(wide ? 7 : 9), dp(10), dp(wide ? 7 : 9));
+        permBannerCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(wide ? 8 : 10);
+        root.addView(permBannerCard, lp);
+
+        TextView msg = new TextView(this);
+        msg.setText(wide ? "请开启必要权限以启用悬浮歌词与返回键" : "待开启权限");
+        msg.setTextColor(UiKit.ON_WARN_CONTAINER);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        msg.setTypeface(UiKit.mediumTypeface());
+        msg.setSingleLine(true);
+        msg.setEllipsize(TextUtils.TruncateAt.END);
+        msg.setIncludeFontPadding(false);
+        msg.setCompoundDrawablesRelative(new UiKit.DotDrawable(UiKit.WARN, dp(7)), null, null, null);
+        msg.setCompoundDrawablePadding(dp(7));
+
+        if (wide) {
+            permBannerCard.addView(msg, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+            int chipH = dp(28);
+            actions.addView(grantOverlayBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipH));
+            LinearLayout.LayoutParams g2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipH);
+            g2.leftMargin = dp(6);
+            actions.addView(grantNotifBtn, g2);
+            LinearLayout.LayoutParams g3 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipH);
+            g3.leftMargin = dp(6);
+            actions.addView(grantA11yBtn, g3);
+            permBannerCard.addView(actions);
+        } else {
+            LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mLp.bottomMargin = dp(7);
+            permBannerCard.addView(msg, mLp);
+
+            UiKit.FlowLayout flow = new UiKit.FlowLayout(this, 8, 6);
+            int chipH = dp(30);
+            flow.addView(grantOverlayBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipH));
+            flow.addView(grantNotifBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipH));
+            flow.addView(grantA11yBtn, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, chipH));
+            permBannerCard.addView(flow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
     }
 
     private void buildAppGrid(LinearLayout root, boolean wide) {
         gridView = new GridView(this);
-        gridView.setVerticalSpacing(dp(wide ? 8 : 10));
-        gridView.setHorizontalSpacing(dp(wide ? 8 : 10));
+        gridView.setVerticalSpacing(dp(wide ? 6 : 8));
+        gridView.setHorizontalSpacing(dp(wide ? 6 : 6));
         gridView.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         gridView.setSelector(new ColorDrawable(Color.TRANSPARENT));
         gridView.setDrawSelectorOnTop(false);
@@ -1385,15 +1119,27 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     }
 
     // =========================================================================
-    // CONTROL ACTIONS & STATE UPDATES
+    // ACTIONS & STATE BINDING
     // =========================================================================
 
-    private void toggleSettingsPanel() {
-        lyricPanelVisible = !lyricPanelVisible;
-        if (lyricSettingsContainer != null) {
-            lyricSettingsContainer.setVisibility(lyricPanelVisible ? View.VISIBLE : View.GONE);
+    private void openSettingsSheet() {
+        if (settingsSheet != null) {
+            settingsSheet.show();
         }
-        updateSettingsButtonStyle();
+    }
+
+    private void triggerRefreshAll() {
+        loadAppsAsync();
+        lyricsEngine.onSettingsChanged(this);
+        backOverlay.onSettingsChanged(this);
+        Toast.makeText(this, "已刷新应用与悬浮状态", Toast.LENGTH_SHORT).show();
+    }
+
+    private void toggleLyricsEnabled() {
+        boolean next = !LyricPrefs.isEnabled(this);
+        LyricPrefs.setEnabled(this, next);
+        lyricsEngine.onSettingsChanged(this);
+        updateAllUi();
     }
 
     private void cycleBackButtonMode() {
@@ -1404,49 +1150,24 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         updateAllUi();
         String msg;
         if (next == LyricPrefs.BACK_MODE_AUTO) {
-            msg = "左上角返回键：打开子应用自动显示（单击返回，长按回 Car+助手，可拖动）";
+            msg = "悬浮返回键：打开子应用自动显示（单击返回，长按回桌面）";
         } else if (next == LyricPrefs.BACK_MODE_ALWAYS) {
-            msg = "左上角返回键：始终显示（可直接拖动调整位置）";
+            msg = "悬浮返回键：始终显示（可拖动位置）";
         } else {
-            msg = "左上角返回键：已关闭";
+            msg = "悬浮返回键：已关闭";
         }
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
-    private void cycleLaunchMode() {
-        launchMode = (launchMode + 1) % 3;
-        savePrefs();
-        updateModeButtonText();
-        String msg;
-        if (launchMode == LAUNCH_MODE_SAME_TASK) {
-            msg = "已切为同栈启动（防弹回手机）";
-        } else if (launchMode == LAUNCH_MODE_SAFE_BOUNDS) {
-            Rect safe = computeSafeLaunchBounds();
-            msg = safe != null
-                    ? ("已切为避让栏启动（安全区 " + safe.left + "," + safe.top + "-" + safe.right + "," + safe.bottom + "）")
-                    : "已切为避让栏启动（当前屏无侧栏边距）";
-        } else {
-            msg = "已切为同屏新任务启动";
-        }
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
-    }
-
-    private void togglePhonePreview() {
+    /**
+     * Unified contextual Preview / Mount action:
+     * - On Phone (#0): toggles phone preview ON/OFF (or forces ON when forceMount=true from Settings).
+     * - On Car (#10000+): re-attaches overlays to car display and turns off phone preview.
+     */
+    private void handleMergedDisplayAction(boolean forceMount) {
         OverlayController oc = lyricsEngine.getOverlayController();
         if (!oc.hasOverlayPermission()) {
-            Toast.makeText(this, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        boolean nextPreview = !oc.isPhonePreviewMode();
-        oc.setPhonePreviewMode(nextPreview, this);
-        backOverlay.setPhonePreviewMode(nextPreview, this);
-        updateAllUi();
-    }
-
-    private void remountCurrentDisplay() {
-        OverlayController oc = lyricsEngine.getOverlayController();
-        if (!oc.hasOverlayPermission()) {
-            Toast.makeText(this, "请先授予悬浮窗权限", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "请先开启悬浮窗权限", Toast.LENGTH_SHORT).show();
             return;
         }
         Display d = getDisplay();
@@ -1455,29 +1176,25 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             oc.setCarDisplay(d, this);
             backOverlay.setPhonePreviewMode(false, this);
             backOverlay.setCarDisplay(d, this);
-            Toast.makeText(this, "尝试挂载至车机屏 #" + d.getDisplayId(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "已挂载悬浮窗至车机屏 #" + d.getDisplayId(), Toast.LENGTH_SHORT).show();
         } else {
-            oc.setPhonePreviewMode(true, this);
-            backOverlay.setPhonePreviewMode(true, this);
-            Toast.makeText(this, "当前在手机屏，已开启预览", Toast.LENGTH_SHORT).show();
+            boolean nextPreview = forceMount ? true : !oc.isPhonePreviewMode();
+            oc.setPhonePreviewMode(nextPreview, this);
+            backOverlay.setPhonePreviewMode(nextPreview, this);
+            Toast.makeText(this, nextPreview ? "已开启手机屏悬浮预览" : "已关闭手机屏预览", Toast.LENGTH_SHORT).show();
         }
         updateAllUi();
     }
 
     private void triggerSwitchLyricSource() {
-        if (switchSourceBtn == null) return;
+        if (switchingSource) return;
         switchingSource = true;
-        switchSourceBtn.setEnabled(false);
-        switchSourceBtn.setText("换源中…");
+        updateAllUi();
         lyricsEngine.switchLyricSource(new LyricsEngine.SwitchCallback() {
             @Override
             public void onResult(boolean switched, String message) {
                 switchingSource = false;
                 if (isFinishing() || isDestroyed()) return;
-                if (switchSourceBtn != null) {
-                    switchSourceBtn.setEnabled(true);
-                    switchSourceBtn.setText("换词源");
-                }
                 updateAllUi();
                 if (message != null && !message.isEmpty()) {
                     Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show();
@@ -1488,9 +1205,8 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
     private void openOverlayPermissionSettings() {
         try {
-            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(i);
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
         } catch (Throwable t) {
             Toast.makeText(this, "请手动在系统设置中开启悬浮窗权限", Toast.LENGTH_LONG).show();
         }
@@ -1516,7 +1232,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     }
 
     private void updateAllUi() {
-        if (displayStatusChip == null) return;
+        if (displaySubtitleView == null) return;
         OverlayController oc = lyricsEngine.getOverlayController();
         int displayId = getCurrentDisplayId();
         boolean isCarDisplay = displayId != Display.DEFAULT_DISPLAY;
@@ -1528,87 +1244,123 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         boolean a11yEn = CarBackAccessibilityService.isEnabledInSettings(this);
         boolean needA11y = backMode != LyricPrefs.BACK_MODE_OFF && !a11yConn;
         boolean anyMissingPerm = !hasOverlay || !hasNotif || needA11y;
-
-        // 1. Display & readiness status chip
-        String dispLabel = isCarDisplay ? ("车机 #" + displayId) : "手机屏";
-        int chipStyle;
-        int chipDot;
-        if (anyMissingPerm) {
-            chipStyle = UiKit.STYLE_WARN;
-            chipDot = UiKit.DOT_AMBER;
-        } else if (isCarDisplay) {
-            if (oc.isAttached()) {
-                chipStyle = UiKit.STYLE_SUCCESS;
-                chipDot = UiKit.DOT_GREEN;
-            } else {
-                chipStyle = UiKit.STYLE_WARN;
-                chipDot = UiKit.DOT_AMBER;
-            }
-        } else {
-            chipStyle = oc.isPhonePreviewMode() ? UiKit.STYLE_SUCCESS : UiKit.STYLE_GHOST;
-            chipDot = oc.isPhonePreviewMode() ? UiKit.DOT_GREEN : UiKit.DOT_BLUE;
-        }
-        displayStatusChip.setText(dispLabel);
-        UiKit.applyPillStyle(this, displayStatusChip, chipStyle, 13, chipDot);
-
-        // 2. Settings toggle button & Launch mode button
-        updateSettingsButtonStyle();
-        updateModeButtonText();
-
-        // 3. Back button mode pill
-        if (backMode == LyricPrefs.BACK_MODE_AUTO) {
-            backModeTopBtn.setText(builtWideLayout ? "返回:子应用" : "返回·子应用");
-            UiKit.applyPillStyle(this, backModeTopBtn, UiKit.STYLE_SUCCESS, 10,
-                    builtWideLayout ? UiKit.DOT_GREEN : 0);
-        } else if (backMode == LyricPrefs.BACK_MODE_ALWAYS) {
-            backModeTopBtn.setText(builtWideLayout ? "返回:始终" : "返回·始终");
-            UiKit.applyPillStyle(this, backModeTopBtn, UiKit.STYLE_TEAL, 10,
-                    builtWideLayout ? UiKit.DOT_TEAL : 0);
-        } else {
-            backModeTopBtn.setText(builtWideLayout ? "返回:关" : "返回·关");
-            UiKit.applyPillStyle(this, backModeTopBtn, UiKit.STYLE_NEUTRAL, 10, 0);
-        }
-
-        // 4. Contextual Phone Preview vs Inline Remount
         boolean previewOn = oc.isPhonePreviewMode();
-        if (builtWideLayout) {
-            // Car landscape: show preview only on phone or when active; show remount only if unmounted
-            boolean showPreview = !isCarDisplay || previewOn;
-            phonePreviewBtn.setVisibility(showPreview ? View.VISIBLE : View.GONE);
-            phonePreviewBtn.setText(previewOn ? "关预览" : "手机预览");
-            UiKit.applyPillStyle(this, phonePreviewBtn,
-                    previewOn ? UiKit.STYLE_SUCCESS : UiKit.STYLE_NEUTRAL, 8,
-                    previewOn ? UiKit.DOT_GREEN : 0);
 
-            boolean showRemount = isCarDisplay && hasOverlay && !oc.isAttached();
-            inlineMountBtn.setVisibility(showRemount ? View.VISIBLE : View.GONE);
+        // 1. Clean brand subtitle + status dot (no pill border!)
+        String subText;
+        int dotColor;
+        if (anyMissingPerm) {
+            subText = (isCarDisplay ? ("车机 #" + displayId) : "手机屏") + " · 待授权";
+            dotColor = UiKit.WARN;
+        } else if (isCarDisplay) {
+            subText = oc.isAttached() ? ("车机 #" + displayId + " · 就绪") : ("车机 #" + displayId + " · 未挂载");
+            dotColor = oc.isAttached() ? UiKit.SUCCESS : UiKit.WARN;
         } else {
-            // Portrait: 4th equal-weight button slot
-            if (isCarDisplay) {
-                phonePreviewBtn.setVisibility(View.GONE);
-                inlineMountBtn.setVisibility(View.VISIBLE);
-                inlineMountBtn.setText("挂载当前屏");
-                UiKit.applyPillStyle(this, inlineMountBtn,
-                        oc.isAttached() ? UiKit.STYLE_NEUTRAL : UiKit.STYLE_WARN, 10, 0);
-            } else {
-                inlineMountBtn.setVisibility(View.GONE);
-                phonePreviewBtn.setVisibility(View.VISIBLE);
-                phonePreviewBtn.setText(previewOn ? "关闭预览" : "手机预览");
-                UiKit.applyPillStyle(this, phonePreviewBtn,
-                        previewOn ? UiKit.STYLE_SUCCESS : UiKit.STYLE_NEUTRAL, 10, 0);
+            subText = previewOn ? "手机屏 · 预览中" : "手机屏 · 就绪";
+            dotColor = previewOn ? UiKit.SUCCESS : UiKit.PRIMARY;
+        }
+        displaySubtitleView.setText(subText);
+        displaySubtitleView.setCompoundDrawablesRelative(new UiKit.DotDrawable(dotColor, dp(6)), null, null, null);
+        displaySubtitleView.setCompoundDrawablePadding(dp(5));
+
+        // 2. Main-screen Floating Lyrics toggle tile + real M3 Switch
+        boolean lyricsOn = LyricPrefs.isEnabled(this);
+        if (mainLyricsSwitch != null) {
+            mainLyricsSwitch.setChecked(lyricsOn, true);
+        }
+        if (lyricsToggleTile != null) {
+            int radius = builtWideLayout ? 20 : 18;
+            lyricsToggleTile.setBackground(UiKit.rippleTonalBg(
+                    this, lyricsOn ? UiKit.PRIMARY_CONTAINER : UiKit.SURFACE_CONTAINER, radius));
+            lyricsTileTitleView.setTextColor(lyricsOn ? UiKit.ON_PRIMARY_CONTAINER : UiKit.ON_SURFACE);
+            if (lyricsTileSubView != null) {
+                lyricsTileSubView.setText(lyricsOn ? "已开启" : "已关闭");
+                lyricsTileSubView.setTextColor(lyricsOn
+                        ? Color.parseColor("#A7C4F0") : UiKit.ON_SURFACE_MUTED);
             }
         }
 
-        // 5. Conditional Permission Alert Banner
-        if (permAlertCard != null) {
-            permAlertCard.setVisibility(anyMissingPerm ? View.VISIBLE : View.GONE);
+        // 3. Main-screen Floating Back mode toggle
+        if (backToggleTile != null) {
+            int radius = builtWideLayout ? 20 : 18;
+            int bgFill;
+            int titleCol;
+            int subCol;
+            int iconCol;
+            String wideLabel;
+            String portSub;
+            if (backMode == LyricPrefs.BACK_MODE_AUTO) {
+                bgFill = UiKit.SUCCESS_CONTAINER;
+                titleCol = UiKit.ON_SUCCESS_CONTAINER;
+                subCol = Color.parseColor("#8EDCB6");
+                iconCol = UiKit.SUCCESS;
+                wideLabel = "子应用";
+                portSub = "子应用显示";
+            } else if (backMode == LyricPrefs.BACK_MODE_ALWAYS) {
+                bgFill = UiKit.TEAL_CONTAINER;
+                titleCol = UiKit.ON_TEAL_CONTAINER;
+                subCol = Color.parseColor("#8ED5F5");
+                iconCol = UiKit.TEAL;
+                wideLabel = "始终";
+                portSub = "始终显示";
+            } else {
+                bgFill = UiKit.SURFACE_CONTAINER;
+                titleCol = UiKit.ON_SURFACE_VARIANT;
+                subCol = UiKit.ON_SURFACE_MUTED;
+                iconCol = UiKit.ON_SURFACE_MUTED;
+                wideLabel = "已关";
+                portSub = "已关闭";
+            }
+            backToggleTile.setBackground(UiKit.rippleTonalBg(this, bgFill, radius));
+            if (backArrowDrawable != null) {
+                backArrowDrawable.setColor(iconCol);
+            }
+            if (builtWideLayout) {
+                backTileTitleView.setText(wideLabel);
+                backTileTitleView.setTextColor(titleCol);
+            } else {
+                backTileTitleView.setTextColor(titleCol);
+                if (backTileSubView != null) {
+                    backTileSubView.setText(portSub);
+                    backTileSubView.setTextColor(subCol);
+                }
+                if (backTileIconView != null) {
+                    int circleFill = backMode == LyricPrefs.BACK_MODE_OFF
+                            ? UiKit.SURFACE_CONTAINER_HIGH
+                            : Color.argb(46, Color.red(iconCol), Color.green(iconCol), Color.blue(iconCol));
+                    backTileIconView.setBackground(UiKit.tonalBg(this, circleFill, 15));
+                }
+            }
+        }
+
+        // 4. Merged contextual Preview / Mount button
+        if (displayActionBtn != null) {
+            int radius = builtWideLayout ? 20 : 17;
+            if (isCarDisplay) {
+                boolean needMount = hasOverlay && (!oc.isAttached() || previewOn);
+                displayActionBtn.setVisibility(needMount ? View.VISIBLE : View.GONE);
+                displayActionBtn.setText("挂载车机");
+                displayActionBtn.setTextColor(UiKit.ON_WARN_CONTAINER);
+                displayActionBtn.setBackground(UiKit.rippleTonalBg(this, UiKit.WARN_CONTAINER, radius));
+            } else {
+                displayActionBtn.setVisibility(View.VISIBLE);
+                displayActionBtn.setText(previewOn ? "预览中" : "预览");
+                displayActionBtn.setTextColor(previewOn ? UiKit.ON_PRIMARY_CONTAINER : UiKit.ON_SURFACE_VARIANT);
+                displayActionBtn.setBackground(UiKit.rippleTonalBg(
+                        this, previewOn ? UiKit.PRIMARY_CONTAINER : UiKit.SURFACE_CONTAINER, radius));
+            }
+        }
+
+        // 5. Conditional Permission Banner
+        if (permBannerCard != null) {
+            permBannerCard.setVisibility(anyMissingPerm ? View.VISIBLE : View.GONE);
             grantOverlayBtn.setVisibility(hasOverlay ? View.GONE : View.VISIBLE);
             grantNotifBtn.setVisibility(hasNotif ? View.GONE : View.VISIBLE);
             grantA11yBtn.setVisibility(needA11y ? View.VISIBLE : View.GONE);
-            grantA11yBtn.setText(a11yEn ? "3.无障碍(检查)" : "3.无障碍");
+            grantA11yBtn.setText(a11yEn ? "检查无障碍" : "无障碍");
         }
 
-        // 6. Live Media & Lyrics Strip
+        // 6. Live Media Surface
         boolean hasTrack = lyricsEngine.hasActiveTrack();
         boolean playing = lyricsEngine.isCurrentlyPlaying();
         String primaryLine = lyricsEngine.getCurrentPrimaryLine();
@@ -1616,128 +1368,52 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
 
         if (musicNoteDrawable != null) {
             musicNoteDrawable.setColor(hasTrack
-                    ? (playing ? UiKit.DOT_GREEN : UiKit.DOT_AMBER)
-                    : UiKit.DOT_MUTED);
+                    ? (playing ? UiKit.SUCCESS : UiKit.WARN)
+                    : UiKit.ON_SURFACE_MUTED);
         }
 
         if (hasTrack) {
-            String prefix = playing ? "" : "已暂停 · ";
-            mediaTrackView.setText(prefix + lyricsEngine.getTrackTitleArtist());
-            mediaTrackView.setTextColor(UiKit.TEXT_PRIMARY);
-            mediaTrackView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            String titleLine = (playing ? "" : "已暂停 · ") + lyricsEngine.getTrackTitleArtist();
+            if (srcStatus != null && !srcStatus.isEmpty() && !"等待播放".equals(srcStatus)) {
+                titleLine = titleLine + "  ·  " + srcStatus;
+            }
+            mediaTrackView.setText(titleLine);
+            mediaTrackView.setTextColor(UiKit.ON_SURFACE);
+            mediaTrackView.setTypeface(UiKit.mediumTypeface());
 
             if (primaryLine != null && !primaryLine.isEmpty()) {
                 mediaLyricView.setVisibility(View.VISIBLE);
-                mediaLyricView.setText(builtWideLayout ? ("|  " + primaryLine) : primaryLine);
+                mediaLyricView.setText(primaryLine);
             } else {
                 mediaLyricView.setVisibility(View.GONE);
             }
-
-            if (srcStatus != null && !srcStatus.isEmpty() && !"等待播放".equals(srcStatus)) {
-                sourceBadgeView.setVisibility(View.VISIBLE);
-                sourceBadgeView.setText(srcStatus);
-            } else {
-                sourceBadgeView.setVisibility(View.GONE);
-            }
         } else {
             mediaTrackView.setText(builtWideLayout
-                    ? "等待播放音乐 · Apple Music / YT Music 自动同步悬浮歌词"
-                    : "等待播放音乐 · 支持 AM / YTM 悬浮歌词");
-            mediaTrackView.setTextColor(UiKit.TEXT_MUTED);
-            mediaTrackView.setTypeface(Typeface.DEFAULT);
+                    ? "等待音乐播放 · AM / YTM 自动同步歌词"
+                    : "暂无音乐播放 · 支持 AM / YTM");
+            mediaTrackView.setTextColor(UiKit.ON_SURFACE_MUTED);
+            mediaTrackView.setTypeface(android.graphics.Typeface.DEFAULT);
             mediaLyricView.setVisibility(View.GONE);
-            sourceBadgeView.setVisibility(View.GONE);
         }
 
-        if (builtWideLayout && mediaTrackView != null) {
-            // Allow idle text to span full width without artificial clamp
-            mediaTrackView.setMaxWidth(hasTrack && primaryLine != null && !primaryLine.isEmpty()
-                    ? dp(getScreenWidthDp() >= 900 ? 300 : 215)
-                    : Integer.MAX_VALUE);
-        }
-
-        if (switchSourceBtn != null) {
-            switchSourceBtn.setText(switchingSource ? "换源中…" : "换词源");
-            switchSourceBtn.setEnabled(!switchingSource);
-            UiKit.applyPillStyle(this, switchSourceBtn,
-                    hasTrack ? UiKit.STYLE_PRIMARY_OFF : UiKit.STYLE_GHOST, 8, 0);
-        }
-
-        // 7. Settings Drawer internals
-        if (lyricPermDiagView != null) {
-            DisplayMetrics dm = getResources().getDisplayMetrics();
-            String permStr = "悬浮窗:" + (hasOverlay ? "✓" : "✗")
-                    + " · 通知:" + (hasNotif ? (lyricsEngine.isListenerBound() ? "✓已连" : "✓") : "✗")
-                    + " · " + backOverlay.getDiagShort()
-                    + " · " + oc.getDiagSummary()
-                    + " · " + dm.widthPixels + "x" + dm.heightPixels;
-            lyricPermDiagView.setText(permStr);
-        }
-
-        boolean enabled = LyricPrefs.isEnabled(this);
-        toggleEnableBtn.setText(enabled ? "歌词:开" : "歌词:关");
-        UiKit.applyPillStyle(this, toggleEnableBtn,
-                enabled ? UiKit.STYLE_SUCCESS : UiKit.STYLE_DANGER, 8,
-                enabled ? UiKit.DOT_GREEN : UiKit.DOT_RED);
-
-        boolean onlyAmYt = LyricPrefs.isOnlyAppleAndYt(this);
-        toggleScopeBtn.setText(onlyAmYt ? "范围:AM/YTM" : "范围:全部音乐");
-
-        int srcPref = LyricPrefs.getPreferredSource(this);
-        sourcePrefBtn.setText(srcPref == LyricPrefs.SOURCE_LRCLIB_FIRST ? "优先:LRCLIB" : "优先:网易云");
-
-        linesBtn.setText(LyricPrefs.isTwoLines(this) ? "双行歌词" : "单行歌词");
-
-        int pos = LyricPrefs.getPosition(this);
-        String posName = pos == LyricPrefs.POS_BOTTOM ? "底部" : (pos == LyricPrefs.POS_UPPER_MID ? "中上" : "顶部");
-        posBtn.setText("位置:" + posName);
-
-        int bgAlpha = LyricPrefs.getBgAlphaPct(this);
-        String bgLabel = bgAlpha <= 0 ? "无" : (bgAlpha <= 55 ? "浅" : "深");
-        bgBtn.setText("背景:" + bgLabel);
-        UiKit.applyPillStyle(this, bgBtn,
-                bgAlpha <= 0 ? UiKit.STYLE_TEAL : UiKit.STYLE_NEUTRAL, 8, 0);
-
-        int xOff = LyricPrefs.getXOffsetDp(this);
-        int yOff = LyricPrefs.getYOffsetDp(this);
-        String xStr = (xOff > 0 ? "+" : "") + xOff;
-        posResetBtn.setText("复位 X:" + xStr + " Y:" + yOff);
-
-        fontBtn.setText(LyricPrefs.getFontSizeSp(this) + "sp");
-
-        int offMs = LyricPrefs.getOffsetMs(this);
-        String sign = offMs > 0 ? "+" : "";
-        offsetLabelView.setText(sign + String.format(Locale.US, "%.1fs", offMs / 1000.0));
-    }
-
-    private void updateSettingsButtonStyle() {
-        if (lyricPanelBtn == null) return;
-        UiKit.applyPillStyle(this, lyricPanelBtn,
-                lyricPanelVisible ? UiKit.STYLE_PRIMARY_ON : UiKit.STYLE_PRIMARY_OFF, 10, 0);
-        int chevronColor = lyricPanelVisible ? Color.WHITE : Color.parseColor("#93C5FD");
-        Drawable chevron = new UiKit.ChevronDrawable(chevronColor, dp(10), lyricPanelVisible);
-        String label = lyricPanelVisible ? "收起设置" : "悬浮设置";
-        lyricPanelBtn.setText(UiKit.textWithTrailingDrawable(label, chevron, dp(builtWideLayout ? 4 : 3)));
-    }
-
-    private void updateModeButtonText() {
-        if (modeBtn == null) return;
-        if (builtWideLayout) {
-            if (launchMode == LAUNCH_MODE_SAME_TASK) {
-                modeBtn.setText("同栈");
-            } else if (launchMode == LAUNCH_MODE_SAFE_BOUNDS) {
-                modeBtn.setText("避让栏");
-            } else {
-                modeBtn.setText("同屏");
+        if (switchSourceView != null) {
+            switchSourceView.setEnabled(!switchingSource);
+            if (switchSourceView instanceof TextView) {
+                TextView tv = (TextView) switchSourceView;
+                tv.setText(switchingSource ? "换源中…" : "换词源");
+                tv.setTextColor(hasTrack ? UiKit.ON_PRIMARY_CONTAINER : UiKit.ON_SURFACE_VARIANT);
+                tv.setBackground(UiKit.rippleTonalBg(
+                        this, hasTrack ? UiKit.PRIMARY_CONTAINER : UiKit.SURFACE_CONTAINER_HIGH, 14));
+            } else if (swapSourceDrawable != null) {
+                swapSourceDrawable.setColor(switchingSource
+                        ? UiKit.ON_SURFACE_MUTED
+                        : (hasTrack ? UiKit.PRIMARY : UiKit.ON_SURFACE_VARIANT));
             }
-        } else {
-            if (launchMode == LAUNCH_MODE_SAME_TASK) {
-                modeBtn.setText("启动·同栈");
-            } else if (launchMode == LAUNCH_MODE_SAFE_BOUNDS) {
-                modeBtn.setText("避让栏");
-            } else {
-                modeBtn.setText("启动·同屏");
-            }
+        }
+
+        // 7. Keep Settings Sheet live-synced if currently open
+        if (settingsSheet != null && settingsSheet.isShowing()) {
+            settingsSheet.refreshState();
         }
     }
 
@@ -1813,10 +1489,9 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     }
 
     private void startCheckUpdate() {
-        if (checkUpdateBtn == null || checkingUpdate) return;
+        if (checkingUpdate) return;
         checkingUpdate = true;
-        checkUpdateBtn.setEnabled(false);
-        checkUpdateBtn.setText("检查中…");
+        if (settingsSheet != null) settingsSheet.refreshState();
         updateExecutor.execute(new Runnable() {
             @Override
             public void run() {
@@ -1827,10 +1502,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                         public void run() {
                             checkingUpdate = false;
                             if (isFinishing() || isDestroyed()) return;
-                            if (checkUpdateBtn != null) {
-                                checkUpdateBtn.setEnabled(true);
-                                checkUpdateBtn.setText("更新");
-                            }
+                            if (settingsSheet != null) settingsSheet.refreshState();
                             handleCheckUpdateResult(info);
                         }
                     });
@@ -1840,10 +1512,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                         public void run() {
                             checkingUpdate = false;
                             if (isFinishing() || isDestroyed()) return;
-                            if (checkUpdateBtn != null) {
-                                checkUpdateBtn.setEnabled(true);
-                                checkUpdateBtn.setText("更新");
-                            }
+                            if (settingsSheet != null) settingsSheet.refreshState();
                             Toast.makeText(MainActivity.this,
                                     "检查更新失败: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()),
                                     Toast.LENGTH_LONG).show();
@@ -2037,9 +1706,8 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                         @Override
                         public void onClick(DialogInterface dialog, int which) {
                             try {
-                                Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        Uri.parse("package:" + getPackageName()));
-                                startActivity(i);
+                                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:" + getPackageName())));
                             } catch (Throwable t) {
                                 Toast.makeText(MainActivity.this, "请手动在应用信息中开启「安装未知应用」权限", Toast.LENGTH_LONG).show();
                             }
@@ -2119,7 +1787,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
     }
 
     // =========================================================================
-    // APP GRID & LAUNCHING
+    // APP GRID & LAUNCHING (Clean Borderless Modern Launcher Tiles)
     // =========================================================================
 
     private void updateGridColumns() {
@@ -2258,18 +1926,18 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
                 cell = new LinearLayout(MainActivity.this);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                cell.setPadding(dp(6), dp(wide ? 8 : 10), dp(6), dp(wide ? 8 : 10));
-                cell.setBackground(UiKit.rippleCardBg(
-                        MainActivity.this, UiKit.BG_TILE, UiKit.BORDER_TILE, 13));
+                cell.setPadding(dp(6), dp(wide ? 10 : 12), dp(6), dp(wide ? 10 : 12));
+                // Clean borderless Material 3 launcher cell — no boxy wireframes!
+                cell.setBackground(UiKit.rippleTonalBg(MainActivity.this, Color.TRANSPARENT, 18));
 
                 iconView = new ImageView(MainActivity.this);
-                int iconSize = dp(wide ? 44 : 48);
+                int iconSize = dp(wide ? 48 : 52);
                 LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
-                iconLp.bottomMargin = dp(5);
+                iconLp.bottomMargin = dp(7);
                 cell.addView(iconView, iconLp);
 
                 labelView = new TextView(MainActivity.this);
-                labelView.setTextColor(UiKit.TEXT_PRIMARY);
+                labelView.setTextColor(UiKit.ON_SURFACE);
                 labelView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
                 labelView.setGravity(Gravity.CENTER);
                 labelView.setSingleLine(true);
@@ -2286,7 +1954,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
             iconView.setImageDrawable(item.icon);
             if (pinnedPkgs.contains(item.packageName)) {
                 SpannableString ss = new SpannableString("★ " + item.label);
-                ss.setSpan(new ForegroundColorSpan(UiKit.TEXT_PIN), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ss.setSpan(new ForegroundColorSpan(UiKit.PIN_GOLD), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 labelView.setText(ss);
             } else {
                 labelView.setText(item.label);
