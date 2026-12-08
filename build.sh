@@ -3,7 +3,11 @@ set -euo pipefail
 
 # Lightweight zero-Gradle build script for CarLauncher.
 # Usage:
-#   ./build.sh [--pkg com.maxmpz.audioplayer] [--install] [--serial <adb_serial>]
+#   ./build.sh [--pkg com.maxmpz.audioplayer | --alt] [--install] [--serial <adb_serial>]
+#
+# Presets:
+#   default : com.maxmpz.audioplayer      (Poweramp package slot, ColorOS Car+ landscape whitelist)
+#   --alt   : com.netease.cloudmusic.iot  (Alternative ColorOS Car+ landscape whitelist slot, avoids occupying Poweramp)
 #
 # Optional environment overrides:
 #   ANDROID_HOME / ANDROID_SDK_ROOT
@@ -16,7 +20,9 @@ set -euo pipefail
 #   KEY_PASS          (defaults to KEYSTORE_PASS)
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PKG="com.maxmpz.audioplayer"
+DEFAULT_PKG="com.maxmpz.audioplayer"
+ALT_PKG="com.netease.cloudmusic.iot"
+PKG="$DEFAULT_PKG"
 DO_INSTALL=0
 ADB_SERIAL=""
 
@@ -25,6 +31,10 @@ while [[ $# -gt 0 ]]; do
         --pkg)
             PKG="$2"
             shift 2
+            ;;
+        --alt)
+            PKG="$ALT_PKG"
+            shift
             ;;
         --install)
             DO_INSTALL=1
@@ -44,6 +54,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [[ ! "$PKG" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]]; then
+    echo "Error: Invalid Android package name: $PKG" >&2
+    exit 1
+fi
 
 # 1. Locate Android SDK
 SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -120,11 +135,12 @@ sed "s/__PKG_NAME__/$PKG/g" "$ROOT_DIR/AndroidManifest.template.xml" > "$BUILD_D
     -o "$BUILD_DIR/base.unsigned.apk" \
     "$BUILD_DIR/compiled_res/res.zip"
 
+mapfile -t R_JAVA_FILES < <(find "$BUILD_DIR/gen" -name "R.java" -type f)
 "$JAVAC_BIN" --release 11 \
     -classpath "$PLATFORM_JAR" \
     -d "$BUILD_DIR/classes" \
     "$ROOT_DIR/src/com/carlauncher/"*.java \
-    "$BUILD_DIR/gen/"*/*/*/R.java
+    "${R_JAVA_FILES[@]}"
 
 "$BUILD_TOOLS_DIR/d8" --min-api 28 \
     --lib "$PLATFORM_JAR" \

@@ -18,8 +18,10 @@ jobs:
       contents: write
     env:
       RELEASE_TAG: ${{ github.ref_name }}
-      APK_PACKAGE: com.maxmpz.audioplayer
-      APK_NAME: CarLauncher-${{ github.ref_name }}.apk
+      PRIMARY_PACKAGE: com.maxmpz.audioplayer
+      PRIMARY_APK_NAME: CarLauncher-${{ github.ref_name }}.apk
+      ALT_PACKAGE: com.netease.cloudmusic.iot
+      ALT_APK_NAME: CarLauncher-${{ github.ref_name }}-com.netease.cloudmusic.iot.apk
       ANDROID_PLATFORM: android-35
       ANDROID_BUILD_TOOLS: '35.0.0'
 
@@ -87,12 +89,15 @@ jobs:
 
           export BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
           export PLATFORM_JAR="$ANDROID_HOME/platforms/$ANDROID_PLATFORM/android.jar"
-          KEYSTORE="$keystore" ./build.sh --pkg "$APK_PACKAGE"
+          KEYSTORE="$keystore" ./build.sh --pkg "$PRIMARY_PACKAGE"
+          KEYSTORE="$keystore" ./build.sh --pkg "$ALT_PACKAGE"
 
           mkdir -p build/release
-          cp "build/$APK_PACKAGE/CarLauncher_$APK_PACKAGE.apk" "build/release/$APK_NAME"
+          cp "build/$PRIMARY_PACKAGE/CarLauncher_$PRIMARY_PACKAGE.apk" "build/release/$PRIMARY_APK_NAME"
+          cp "build/$ALT_PACKAGE/CarLauncher_$ALT_PACKAGE.apk" "build/release/$ALT_APK_NAME"
           cd build/release
-          sha256sum "$APK_NAME" > "$APK_NAME.sha256"
+          sha256sum "$PRIMARY_APK_NAME" > "$PRIMARY_APK_NAME.sha256"
+          sha256sum "$ALT_APK_NAME" > "$ALT_APK_NAME.sha256"
 
       - name: Publish GitHub Release
         shell: bash
@@ -103,4 +108,5 @@ jobs:
         run: |
           gh release create "$RELEASE_TAG" --verify-tag \
             --title "Car+助手 $RELEASE_TAG" --generate-notes \
-            "$APK_NAME" "$APK_NAME.sha256"
+            "$PRIMARY_APK_NAME" "$PRIMARY_APK_NAME.sha256" \
+            "$ALT_APK_NAME" "$ALT_APK_NAME.sha256"
