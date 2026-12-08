@@ -1,0 +1,36 @@
+# Build outputs
+build/
+build_*/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.dex
+*.class
+
+# Signing keys and passwords
+*.jks
+*.jks.pass
+*.keystore
+*.p12
+*.pfx
+*.pk8
+*.pem
+*.key
+keystore.properties
+signing.properties
+
+# Local configuration and logs
+local.properties
+.env
+.env.*
+.envrc
+*.log
+
+# IDE & OS files
+.gradle/
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
