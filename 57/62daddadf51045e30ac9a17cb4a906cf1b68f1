@@ -1,0 +1,22 @@
+AndroidManifest.template.xml
+  h_fd849a306d5d93 4-5
+README.md
+  h_fd849a306d5d93 21-23,25
+src/com/carlauncher/LyricPrefs.java
+  h_fd849a306d5d93 18,24-27,59,63,67-75,85-86,90-91,104-105,109
+src/com/carlauncher/MainActivity.java
+  h_fd849a306d5d93 13,60,63-66,80,82-85,98,101-103,105,107,235-241,248-249,281-284,337,340-351,483,517,520-529,538,540,552-613,622-630,634-641,647-654,666-674,691-698,804-815,820,828-870,982,989-994
+src/com/carlauncher/OverlayController.java
+  h_fd849a306d5d93 5,7,9,17-18,45-46,49,306,316-334,336-338,340-350,359-362,368,370-371,375,388,390,394-432,447-451,459,463,471,478-484,499,502,557,605-662
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5762daddadf51045e30ac9a17cb4a906cf1b68f1",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
