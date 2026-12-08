@@ -1,0 +1,14 @@
+src/com/carlauncher/MainActivity.java
+  h_fd849a306d5d93 321-322
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dde0bfff1cfbfce50be47afe61e2cb9738afea43",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
