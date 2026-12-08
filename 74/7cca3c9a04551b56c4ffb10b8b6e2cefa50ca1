@@ -1,0 +1,14 @@
+src/com/carlauncher/OverlayController.java
+  h_fd849a306d5d93 336,341-345,347,350,377,394,505,507-513,546-572
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "747cca3c9a04551b56c4ffb10b8b6e2cefa50ca1",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
