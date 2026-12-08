@@ -373,6 +373,7 @@ public final class OverlayController {
 
         secondaryLineView = new OutlinedTextView(ctx);
         secondaryLineView.setTextColor(Color.parseColor("#E0EBF8"));
+        secondaryLineView.setTypeface(Typeface.DEFAULT_BOLD);
         secondaryLineView.setGravity(Gravity.CENTER);
         secondaryLineView.setMaxLines(2);
         secondaryLineView.setEllipsize(TextUtils.TruncateAt.END);
