@@ -39,6 +39,10 @@ public final class LyricsEngine {
         void onEngineStateChanged();
     }
 
+    public interface SwitchCallback {
+        void onResult(boolean switched, String message);
+    }
+
     private static volatile LyricsEngine instance;
 
     public static LyricsEngine getInstance(Context context) {
@@ -80,6 +84,12 @@ public final class LyricsEngine {
     private String currentSecondaryLine = "";
     private int lastRenderedLineIdx = -999;
     private long pauseStartElapsed = 0L;
+    private int currentProvider = LyricsFetcher.PROVIDER_NONE;
+    private int currentCandidateIndex = 0;
+    private int trackInitialProvider = LyricsFetcher.PROVIDER_NONE;
+    private int switchStep = 0;
+    private String currentRawLrc = "";
+    private long fetchSeq = 0L;
 
     private final MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
             new MediaSessionManager.OnActiveSessionsChangedListener() {
@@ -182,7 +192,141 @@ public final class LyricsEngine {
     public void clearLyricCache() {
         fetcher.clearCache();
         currentTrackKey = "";
+        currentProvider = LyricsFetcher.PROVIDER_NONE;
+        currentCandidateIndex = 0;
+        trackInitialProvider = LyricsFetcher.PROVIDER_NONE;
+        switchStep = 0;
+        currentRawLrc = "";
         refreshSessionsIfAllowed();
+    }
+
+    public void refetchCurrentWithPreferredSource() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (currentTitle.isEmpty()) {
+                    return;
+                }
+                trackInitialProvider = LyricsFetcher.PROVIDER_NONE;
+                switchStep = 0;
+                startTrackFetch(true);
+            }
+        });
+    }
+
+    public void switchLyricSource(final SwitchCallback callback) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (currentTitle.isEmpty()) {
+                    if (callback != null) {
+                        callback.onResult(false, "当前没有正在播放的歌曲");
+                    }
+                    return;
+                }
+                final long reqSeq = ++fetchSeq;
+                final String reqKey = currentTrackKey;
+                final String reqTitle = currentTitle;
+                final String reqArtist = currentArtist;
+                final String reqAlbum = currentAlbum;
+                final long reqDur = currentDurationMs;
+                final String prevStatus = lyricSourceStatus;
+                final String prevRawLrc = currentRawLrc;
+                final int startStep = switchStep;
+
+                int baseProv = trackInitialProvider != LyricsFetcher.PROVIDER_NONE
+                        ? trackInitialProvider
+                        : (currentProvider != LyricsFetcher.PROVIDER_NONE
+                                ? currentProvider
+                                : LyricsFetcher.PROVIDER_NETEASE);
+                if (trackInitialProvider == LyricsFetcher.PROVIDER_NONE) {
+                    trackInitialProvider = baseProv;
+                }
+
+                final int[][] slots = (baseProv == LyricsFetcher.PROVIDER_LRCLIB)
+                        ? new int[][]{
+                            {LyricsFetcher.PROVIDER_LRCLIB, 0},
+                            {LyricsFetcher.PROVIDER_NETEASE, 0},
+                            {LyricsFetcher.PROVIDER_LRCLIB, 1},
+                            {LyricsFetcher.PROVIDER_NETEASE, 1},
+                            {LyricsFetcher.PROVIDER_LRCLIB, 2},
+                            {LyricsFetcher.PROVIDER_NETEASE, 2}
+                        }
+                        : new int[][]{
+                            {LyricsFetcher.PROVIDER_NETEASE, 0},
+                            {LyricsFetcher.PROVIDER_LRCLIB, 0},
+                            {LyricsFetcher.PROVIDER_NETEASE, 1},
+                            {LyricsFetcher.PROVIDER_LRCLIB, 1},
+                            {LyricsFetcher.PROVIDER_NETEASE, 2},
+                            {LyricsFetcher.PROVIDER_LRCLIB, 2}
+                        };
+
+                lyricSourceStatus = "正在切换歌词源…";
+                notifyUi();
+
+                fetchExecutor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        LyricsFetcher.Result chosen = null;
+                        int chosenStep = startStep;
+                        String prevTrim = prevRawLrc == null ? "" : prevRawLrc.trim();
+
+                        for (int attempt = 1; attempt <= slots.length; attempt++) {
+                            int idx = (startStep + attempt) % slots.length;
+                            int prov = slots[idx][0];
+                            int candIdx = slots[idx][1];
+                            LyricsFetcher.Result cand = fetcher.fetchFromProvider(
+                                    reqTitle, reqArtist, reqAlbum, reqDur, prov, candIdx);
+                            if (cand == null || cand.lines == null || cand.lines.isEmpty()) {
+                                continue;
+                            }
+                            boolean isDup = !prevTrim.isEmpty() && cand.rawLrc.trim().equals(prevTrim);
+                            if (isDup) {
+                                continue;
+                            }
+                            chosen = cand;
+                            chosenStep = idx;
+                            fetcher.saveTrackSelection(reqTitle, reqArtist, cand);
+                            break;
+                        }
+
+                        final LyricsFetcher.Result finalChosen = chosen;
+                        final int finalStep = chosenStep;
+                        mainHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (reqSeq != fetchSeq || !reqKey.equals(currentTrackKey)) {
+                                    if (callback != null) {
+                                        callback.onResult(false, "");
+                                    }
+                                    return;
+                                }
+                                if (finalChosen != null) {
+                                    currentLines = finalChosen.lines;
+                                    currentProvider = finalChosen.provider;
+                                    currentCandidateIndex = finalChosen.candidateIndex;
+                                    currentRawLrc = finalChosen.rawLrc;
+                                    switchStep = finalStep;
+                                    lyricSourceStatus = finalChosen.source + " (" + finalChosen.lines.size() + "行)";
+                                    lastRenderedLineIdx = -999;
+                                    renderCurrentLyricTick();
+                                    notifyUi();
+                                    if (callback != null) {
+                                        callback.onResult(true, "已切换为: " + finalChosen.source);
+                                    }
+                                } else {
+                                    lyricSourceStatus = prevStatus;
+                                    notifyUi();
+                                    if (callback != null) {
+                                        callback.onResult(false, "其他歌词源暂无更多匹配");
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
     }
 
     public void refreshSessionsIfAllowed() {
@@ -292,6 +436,12 @@ public final class LyricsEngine {
             lyricSourceStatus = "等待播放";
             currentPrimaryLine = "";
             currentSecondaryLine = "";
+            currentProvider = LyricsFetcher.PROVIDER_NONE;
+            currentCandidateIndex = 0;
+            trackInitialProvider = LyricsFetcher.PROVIDER_NONE;
+            switchStep = 0;
+            currentRawLrc = "";
+            fetchSeq++;
             mainHandler.removeCallbacks(tickRunnable);
             if (!overlayController.isPhonePreviewMode()) {
                 overlayController.updateLyrics("", "", false);
@@ -347,28 +497,44 @@ public final class LyricsEngine {
         currentDurationMs = duration;
         currentLines = Collections.emptyList();
         lastRenderedLineIdx = -999;
+        currentProvider = LyricsFetcher.PROVIDER_NONE;
+        currentCandidateIndex = 0;
+        trackInitialProvider = LyricsFetcher.PROVIDER_NONE;
+        switchStep = 0;
+        currentRawLrc = "";
+        startTrackFetch(false);
+    }
+
+    private void startTrackFetch(final boolean bypassCache) {
+        final long reqSeq = ++fetchSeq;
+        final String reqKey = currentTrackKey;
+        final String reqTitle = currentTitle;
+        final String reqArtist = currentArtist;
+        final String reqAlbum = currentAlbum;
+        final long reqDur = currentDurationMs;
+        final int prefSource = LyricPrefs.getPreferredSource(appContext);
+
         lyricSourceStatus = "正在匹配歌词…";
-
-        final String reqKey = trackKey;
-        final String reqTitle = title;
-        final String reqArtist = artist;
-        final String reqAlbum = album;
-        final long reqDur = duration;
-
         renderCurrentLyricTick();
         notifyUi();
 
         fetchExecutor.execute(new Runnable() {
             @Override
             public void run() {
-                final LyricsFetcher.Result res = fetcher.fetch(reqTitle, reqArtist, reqAlbum, reqDur);
+                final LyricsFetcher.Result res = fetcher.fetch(
+                        reqTitle, reqArtist, reqAlbum, reqDur, prefSource, bypassCache);
                 mainHandler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (!reqKey.equals(currentTrackKey)) {
+                        if (reqSeq != fetchSeq || !reqKey.equals(currentTrackKey)) {
                             return;
                         }
                         currentLines = res.lines;
+                        currentProvider = res.provider;
+                        currentCandidateIndex = res.candidateIndex;
+                        currentRawLrc = res.rawLrc;
+                        trackInitialProvider = res.provider;
+                        switchStep = computeInitialStep(res.provider, res.candidateIndex);
                         lyricSourceStatus = res.source + (res.lines.isEmpty() ? "" : (" (" + res.lines.size() + "行)"));
                         lastRenderedLineIdx = -999;
                         renderCurrentLyricTick();
@@ -377,6 +543,11 @@ public final class LyricsEngine {
                 });
             }
         });
+    }
+
+    private static int computeInitialStep(int provider, int candidateIndex) {
+        if (candidateIndex <= 0) return 0;
+        return Math.min(2, candidateIndex) * 2;
     }
 
     private void renderCurrentLyricTick() {

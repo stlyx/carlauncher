@@ -11,6 +11,9 @@ public final class LyricPrefs {
     public static final int POS_BOTTOM = 1;
     public static final int POS_UPPER_MID = 2;
 
+    public static final int SOURCE_NETEASE_FIRST = 0;
+    public static final int SOURCE_LRCLIB_FIRST = 1;
+
     private static final String KEY_ENABLED = "lyrics_enabled";
     private static final String KEY_ONLY_AM_YTM = "only_am_ytm";
     private static final String KEY_POSITION = "overlay_position";
@@ -20,6 +23,7 @@ public final class LyricPrefs {
     private static final String KEY_FONT_SP = "overlay_font_sp";
     private static final String KEY_OFFSET_MS = "lyrics_offset_ms";
     private static final String KEY_ALPHA_PCT = "overlay_alpha_pct";
+    private static final String KEY_SOURCE_PREF = "lyrics_source_pref";
 
     public static final int MIN_FONT_SP = 14;
     public static final int MAX_FONT_SP = 48;
@@ -108,5 +112,15 @@ public final class LyricPrefs {
     public static void setBgAlphaPct(Context ctx, int pct) {
         int clamped = Math.max(0, Math.min(95, pct));
         sp(ctx).edit().putInt(KEY_ALPHA_PCT, clamped).apply();
+    }
+
+    public static int getPreferredSource(Context ctx) {
+        int val = sp(ctx).getInt(KEY_SOURCE_PREF, SOURCE_NETEASE_FIRST);
+        return val == SOURCE_LRCLIB_FIRST ? SOURCE_LRCLIB_FIRST : SOURCE_NETEASE_FIRST;
+    }
+
+    public static void setPreferredSource(Context ctx, int pref) {
+        int safe = pref == SOURCE_LRCLIB_FIRST ? SOURCE_LRCLIB_FIRST : SOURCE_NETEASE_FIRST;
+        sp(ctx).edit().putInt(KEY_SOURCE_PREF, safe).apply();
     }
 }
