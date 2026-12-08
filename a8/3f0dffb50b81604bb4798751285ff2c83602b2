@@ -1,0 +1,18 @@
+AndroidManifest.template.xml
+  h_fd849a306d5d93 13
+src/com/carlauncher/AppUpdater.java
+  h_fd849a306d5d93 1-536
+src/com/carlauncher/MainActivity.java
+  h_fd849a306d5d93 5,7,10,44,48,59,76,86-88,148-151,157-160,175-180,201,204,386-395,947-1269
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "a83f0dffb50b81604bb4798751285ff2c83602b2",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
