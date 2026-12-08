@@ -70,6 +70,33 @@ CarLauncher/
 
 > 首次构建会在项目根目录生成本地调试签名库 `debug.jks`，并把随机口令保存在 `debug.jks.pass`。两者均已加入忽略规则，应私下备份，以便用同一签名覆盖安装。已有签名库若没有口令文件，可通过环境变量 `KEYSTORE_PASS` 提供原口令；使用自有签名库时同时设置 `KEYSTORE`，并按需设置 `KEY_ALIAS` 和 `KEY_PASS`。
 
+### 发布正式版
+
+[发布工作流](.github/workflows/release.yml) 由 `v<主版本>.<次版本>.<修订号>` 标签触发，签名并发布 `CarLauncher-vX.Y.Z.apk` 和对应的 `.sha256` 文件到 GitHub Releases，同时生成发布说明。正式版沿用默认包名 `com.maxmpz.audioplayer`。
+
+在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置：
+
+| Secret | 值 |
+| --- | --- |
+| `RELEASE_KEYSTORE_BASE64` | 正式签名库文件的单行 Base64 编码 |
+| `RELEASE_KEYSTORE_PASSWORD` | 签名库口令 |
+| `RELEASE_KEY_ALIAS` | 签名密钥别名 |
+| `RELEASE_KEY_PASSWORD` | 密钥口令；与签名库口令相同可留空 |
+
+如果还没有正式签名库，可在本地用 `keytool` 生成。使用 GitHub CLI 可直接写入编码后的 Secret：
+
+```bash
+keytool -genkeypair -keystore release.jks -alias carlauncher-release -keyalg RSA -keysize 3072 -validity 10000
+base64 < release.jks | tr -d '\n' | gh secret set RELEASE_KEYSTORE_BASE64
+```
+
+私下备份正式签名库和口令；后续版本需要使用同一签名才能覆盖安装。首个正式版沿用当前 APK 的 `versionName`（`9.10.1`）和 `versionCode`（`1000000001`）。后续发版时，在 `AndroidManifest.template.xml` 更新 `android:versionName` 并递增 `android:versionCode`，提交后为该提交创建并推送与 `versionName` 一致的标签。首版命令如下；如果标签已在本地创建，只需推送：
+
+```bash
+git tag -a v9.10.1 -m 'CarLauncher v9.10.1'
+git push origin v9.10.1
+```
+
 ---
 
 ## 使用说明

@@ -1,0 +1,103 @@
+name: Publish Android release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      APK_PACKAGE: com.maxmpz.audioplayer
+      APK_NAME: CarLauncher-${{ github.ref_name }}.apk
+      ANDROID_PLATFORM: android-35
+      ANDROID_BUILD_TOOLS: '35.0.0'
+
+    steps:
+      - name: Check out the tagged commit
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import xml.etree.ElementTree as ET
+
+          tag = os.environ["RELEASE_TAG"]
+          if not re.fullmatch(r"v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", tag):
+              raise SystemExit("Release tags must use vMAJOR.MINOR.PATCH")
+
+          manifest = ET.parse("AndroidManifest.template.xml").getroot()
+          android = "{http://schemas.android.com/apk/res/android}"
+          if manifest.get(android + "versionName") != tag[1:]:
+              raise SystemExit(f"Tag {tag} must match android:versionName in AndroidManifest.template.xml")
+
+          code = manifest.get(android + "versionCode", "")
+          if not re.fullmatch(r"[1-9][0-9]{0,9}", code) or int(code) > 2_100_000_000:
+              raise SystemExit("android:versionCode must be an integer between 1 and 2100000000")
+          PY
+
+      - name: Set up Java 17
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165 # v5.0.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK packages
+        shell: bash
+        run: sdkmanager --sdk_root="$ANDROID_HOME" "platforms;$ANDROID_PLATFORM" "build-tools;$ANDROID_BUILD_TOOLS"
+
+      - name: Build and sign the release APK
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          : "${RELEASE_KEYSTORE_BASE64:?Set the RELEASE_KEYSTORE_BASE64 Actions secret}"
+          : "${KEYSTORE_PASS:?Set the RELEASE_KEYSTORE_PASSWORD Actions secret}"
+          : "${KEY_ALIAS:?Set the RELEASE_KEY_ALIAS Actions secret}"
+
+          keystore=$(mktemp "$RUNNER_TEMP/carlauncher-release.XXXXXX.jks")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          if [[ ! -s "$keystore" ]]; then
+            echo 'The decoded release keystore is empty.' >&2
+            exit 1
+          fi
+
+          export BUILD_TOOLS_DIR="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          export PLATFORM_JAR="$ANDROID_HOME/platforms/$ANDROID_PLATFORM/android.jar"
+          KEYSTORE="$keystore" ./build.sh --pkg "$APK_PACKAGE"
+
+          mkdir -p build/release
+          cp "build/$APK_PACKAGE/CarLauncher_$APK_PACKAGE.apk" "build/release/$APK_NAME"
+          cd build/release
+          sha256sum "$APK_NAME" > "$APK_NAME.sha256"
+
+      - name: Publish GitHub Release
+        shell: bash
+        working-directory: build/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$RELEASE_TAG" --verify-tag \
+            --title "CarLauncher $RELEASE_TAG" --generate-notes \
+            "$APK_NAME" "$APK_NAME.sha256"
