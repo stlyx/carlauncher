@@ -879,7 +879,7 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener {
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int displayId = getCurrentDisplayId();
         String where = displayId == Display.DEFAULT_DISPLAY ? "手机屏" : ("车机屏 #" + displayId);
-        statusView.setText("车机应用 · " + where + " (" + dm.widthPixels + "x" + dm.heightPixels + ")");
+        statusView.setText(getTitle() + " · " + where + " (" + dm.widthPixels + "x" + dm.heightPixels + ")");
     }
 
     private void updateGridColumns() {

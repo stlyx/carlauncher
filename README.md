@@ -1,6 +1,6 @@
-# CarLauncher — 免 Root 车机应用启动器 & 虚拟屏悬浮歌词条
+# Car+助手 — 免 Root 车机应用启动器 & 虚拟屏悬浮歌词条
 
-[**下载最新正式版 APK**](https://github.com/stlyx/carlauncher/releases/latest) · 在发布页的 **Assets** 中选择 `CarLauncher-vX.Y.Z.apk`。
+[**下载最新正式版 APK**](https://github.com/stlyx/carlauncher/releases/latest) · 在发布页的 **Assets** 中下载 `.apk` 文件。
 
 一款极轻量（~45 KB、零第三方依赖）的 Android 车载辅助工具，面向 **ColorOS Car+ 车联（CarLife / ICCOA）** 等车机投屏场景：
 
@@ -31,7 +31,7 @@
 ## 目录结构
 
 ```text
-CarLauncher/
+carlauncher/
 ├── AndroidManifest.template.xml   # Manifest 模板（构建时替换 __PKG_NAME__）
 ├── build.sh                       # 零 Gradle 一键编译/签名/安装脚本
 ├── res/                           # 图标与字符串资源
@@ -85,7 +85,7 @@ CarLauncher/
    adb shell dumpsys package com.maxmpz.audioplayer
    ```
 
-2. 在输出中找 `installed=true` 的 `User`，并确认对应空间里装的是旧 CarLauncher。下面以 `system_clone`（用户 `10`）为例；请把 `10` 换成实际查到的用户 ID。命令会卸载该用户空间里的旧应用和数据，请勿加 `-k` 保留数据。
+2. 在输出中找 `installed=true` 的 `User`，并确认对应空间里装的是旧版 Car+助手（旧版名称为「车机应用」）。下面以 `system_clone`（用户 `10`）为例；请把 `10` 换成实际查到的用户 ID。命令会卸载该用户空间里的旧应用和数据，请勿加 `-k` 保留数据。
 
    ```sh
    adb shell pm uninstall --user 10 com.maxmpz.audioplayer
@@ -93,11 +93,11 @@ CarLauncher/
 
 3. 确认所有空间中的旧版都已卸载，再安装[最新正式版 APK](https://github.com/stlyx/carlauncher/releases/latest)。之后使用同一正式签名发布的新版可以覆盖安装。
 
-Poweramp 也使用 `com.maxmpz.audioplayer`。如果查到的是 Poweramp，请勿按上述步骤卸载。若要同时使用两者，可以用不同包名构建 CarLauncher，例如 `./build.sh --pkg com.carlauncher.app`，但可能不再享有默认包名带来的 Car+ 白名单兼容性。
+Poweramp 也使用 `com.maxmpz.audioplayer`。如果查到的是 Poweramp，请勿按上述步骤卸载。若要同时使用两者，可以用不同包名构建 Car+助手，例如 `./build.sh --pkg com.carlauncher.app`，但可能不再享有默认包名带来的 Car+ 白名单兼容性。
 
 ### 发布正式版
 
-[发布工作流](.github/workflows/release.yml) 由 `v<主版本>.<次版本>.<修订号>` 标签触发，签名并发布 `CarLauncher-vX.Y.Z.apk` 和对应的 `.sha256` 文件到 GitHub Releases，同时生成发布说明。正式版沿用默认包名 `com.maxmpz.audioplayer`。
+[发布工作流](.github/workflows/release.yml) 由版本标签触发，将签名 APK 和 SHA-256 校验文件发布到 GitHub Releases，同时生成发布说明。正式版沿用默认包名 `com.maxmpz.audioplayer`。
 
 在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 中配置：
 
@@ -115,37 +115,30 @@ keytool -genkeypair -keystore release.jks -alias carlauncher-release -keyalg RSA
 base64 < release.jks | tr -d '\n' | gh secret set RELEASE_KEYSTORE_BASE64
 ```
 
-私下备份正式签名库和口令；后续版本需要使用同一签名才能覆盖安装。首个正式版沿用当前 APK 的 `versionName`（`9.10.1`）和 `versionCode`（`1000000001`）。后续发版时，在 `AndroidManifest.template.xml` 更新 `android:versionName` 并递增 `android:versionCode`，提交后为该提交创建并推送与 `versionName` 一致的标签。首版命令如下；如果标签已在本地创建，只需推送：
-
-```bash
-git tag -a v9.10.1 -m 'CarLauncher v9.10.1'
-git push origin v9.10.1
-```
-
 ---
 
 ## 使用说明
 
 1. **首次授权（手机端）**：
-   - 打开「车机应用」，点击状态条中的 **「1.授权悬浮窗」** 与 **「2.授权通知读取」**；
+   - 打开「Car+助手」，点击状态条中的 **「1.授权悬浮窗」** 与 **「2.授权通知读取」**；
    - 如果弹出「系统已拒绝向此应用授予权限」，请先[允许受限设置](#系统拒绝授予悬浮窗或通知读取权限)；
    - 在系统应用信息中允许后台运行 / 电池无限制，避免切后台被回收；
    - 可先点 **「手机屏预览」** 配合 Apple Music / YouTube Music 测试歌词效果，测完关闭预览。
 2. **添加至 Car+ 车联**：
-   - 在手机「设置 → 连接与共享 → Car+ 车联 → 投屏应用管理」中添加「车机应用」。
+   - 在手机「设置 → 连接与共享 → Car+ 车联 → 投屏应用管理」中添加「Car+助手」。
 3. **车机使用**：
-   - 连接车机后在车机屏打开「车机应用」（自动捕获车机虚拟屏并挂载悬浮歌词条）；
+   - 连接车机后在车机屏打开「Car+助手」（自动捕获车机虚拟屏并挂载悬浮歌词条）；
    - 点击顶栏 **「高德地图」**（或切回全屏高德导航），手机播放音乐即可在导航界面上方看到同步歌词。
 
 ### 系统拒绝授予悬浮窗或通知读取权限
 
 手动安装 GitHub Releases 中的 APK 后，部分 Android / ColorOS 版本会将这两项授权列为受限设置。如果弹窗提示「系统已拒绝向此应用授予权限」，确认 APK 来自可信来源后，按以下步骤操作：
 
-1. 返回手机桌面，长按「车机应用」，进入 **应用信息**。
+1. 返回手机桌面，长按「Car+助手」，进入 **应用信息**。
 2. 点击右上角 **⋮**，选择 **允许受限设置**（有些系统显示为「允许使用受限设置」），按提示确认。
-3. 回到 CarLauncher，重新点 **授权悬浮窗** 和 **授权通知读取**，分别打开对应的开关。通知读取的系统页面可能叫「设备和应用通知」。
+3. 回到 Car+助手，重新点 **授权悬浮窗** 和 **授权通知读取**，分别打开对应的开关。通知读取的系统页面可能叫「设备和应用通知」。
 
-如果应用信息里找不到这个选项，确认打开的是安装 CarLauncher 的同一用户空间，然后点拒绝弹窗里的 **了解如何授予权限**，按本机提示操作。也可参考 [Android 官方说明](https://support.google.com/android/answer/12623953?hl=zh-Hans)。
+如果应用信息里找不到这个选项，确认打开的是安装 Car+助手的同一用户空间，然后点拒绝弹窗里的 **了解如何授予权限**，按本机提示操作。也可参考 [Android 官方说明](https://support.google.com/android/answer/12623953?hl=zh-Hans)。
 
 ---
 

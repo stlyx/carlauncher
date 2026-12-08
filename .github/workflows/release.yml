@@ -102,5 +102,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$RELEASE_TAG" --verify-tag \
-            --title "CarLauncher $RELEASE_TAG" --generate-notes \
+            --title "Car+助手 $RELEASE_TAG" --generate-notes \
             "$APK_NAME" "$APK_NAME.sha256"
