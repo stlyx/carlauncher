@@ -1,5 +1,7 @@
 # CarLauncher — 免 Root 车机应用启动器 & 虚拟屏悬浮歌词条
 
+[**下载最新正式版 APK**](https://github.com/stlyx/carlauncher/releases/latest) · 在发布页的 **Assets** 中选择 `CarLauncher-vX.Y.Z.apk`。
+
 一款极轻量（~45 KB、零第三方依赖）的 Android 车载辅助工具，面向 **ColorOS Car+ 车联（CarLife / ICCOA）** 等车机投屏场景：
 
 - **免 Root 在车机横屏启动任意手机应用**：支持按包名模板编译、搜索过滤、长按置顶、同屏/同栈启动切换，以及顶栏一键启动高德地图。
