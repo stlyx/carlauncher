@@ -19,7 +19,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.ref_name }}
       PRIMARY_PACKAGE: com.maxmpz.audioplayer
-      PRIMARY_APK_NAME: CarLauncher-${{ github.ref_name }}.apk
+      PRIMARY_APK_NAME: CarLauncher-${{ github.ref_name }}-com.maxmpz.audioplayer.apk
       ALT_PACKAGE: com.netease.cloudmusic.iot
       ALT_APK_NAME: CarLauncher-${{ github.ref_name }}-com.netease.cloudmusic.iot.apk
       ANDROID_PLATFORM: android-35
