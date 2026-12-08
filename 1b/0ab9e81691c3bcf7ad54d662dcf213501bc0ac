@@ -1,0 +1,22 @@
+build.sh
+  s_8e235ca4b586c4::t_c219afd52fc40f 13-15,75,82,89-92,95-100,103,140
+README.md
+  s_8e235ca4b586c4::t_c219afd52fc40f 53,73-76,111
+  s_8e235ca4b586c4::t_d21588a5c3929c 77-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "1b0ab9e81691c3bcf7ad54d662dcf213501bc0ac",
+  "prompts": {},
+  "sessions": {
+    "s_8e235ca4b586c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2534b-32b5-70b3-850a-c99c4a0a9d97",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
