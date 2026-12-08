@@ -333,17 +333,21 @@ public final class OverlayController {
             targetDisplay.getRealMetrics(dm);
             dispWidth = dm.widthPixels;
         }
-        int maxPillWidth = (int) (dispWidth * 0.88f);
+        int maxPillWidth = (int) (dispWidth * 0.86f);
         return Math.max(dp(ctx, 260), maxPillWidth);
     }
 
     private void updateMaxPillWidth(Context ctx, Display targetDisplay) {
-        int maxPillWidth = computeMaxPillWidth(ctx, targetDisplay);
+        int maxWindowW = computeMaxPillWidth(ctx, targetDisplay);
+        int innerPadH = pillContainer != null
+                ? (pillContainer.getPaddingLeft() + pillContainer.getPaddingRight())
+                : 0;
+        int textMaxW = Math.max(dp(ctx, 200), maxWindowW - innerPadH);
         if (primaryLineView != null) {
-            primaryLineView.setMaxWidth(maxPillWidth);
+            primaryLineView.setMaxWidth(textMaxW);
         }
         if (secondaryLineView != null) {
-            secondaryLineView.setMaxWidth(maxPillWidth);
+            secondaryLineView.setMaxWidth(textMaxW);
         }
     }
 
@@ -370,7 +374,7 @@ public final class OverlayController {
         secondaryLineView = new OutlinedTextView(ctx);
         secondaryLineView.setTextColor(Color.parseColor("#E0EBF8"));
         secondaryLineView.setGravity(Gravity.CENTER);
-        secondaryLineView.setMaxLines(1);
+        secondaryLineView.setMaxLines(2);
         secondaryLineView.setEllipsize(TextUtils.TruncateAt.END);
         secondaryLineView.setPadding(textPadH, dp(ctx, 1), textPadH, dp(ctx, 1));
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
@@ -385,9 +389,9 @@ public final class OverlayController {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         wrapper.setVisibility(View.GONE);
 
-        updateMaxPillWidth(ctx, targetDisplay);
         applyFontSettings(ctx);
         applyBackgroundStyle(ctx);
+        updateMaxPillWidth(ctx, targetDisplay);
         return wrapper;
     }
 
@@ -496,15 +500,17 @@ public final class OverlayController {
                 if (overlayRoot == null || attachedWm == null || attachedContext == null || currentParams == null) {
                     return;
                 }
-                updateMaxPillWidth(attachedContext, attachedDisplay);
-                applyPositionToParams(attachedContext, currentParams);
                 applyFontSettings(attachedContext);
                 applyBackgroundStyle(attachedContext);
+                updateMaxPillWidth(attachedContext, attachedDisplay);
                 applyCurrentTextToViews();
-                try {
-                    attachedWm.updateViewLayout(overlayRoot, currentParams);
-                } catch (Throwable t) {
-                    Log.w(TAG, "updateViewLayout err", t);
+                if (!isShowingContent) {
+                    applyPositionToParams(attachedContext, currentParams);
+                    try {
+                        attachedWm.updateViewLayout(overlayRoot, currentParams);
+                    } catch (Throwable t) {
+                        Log.w(TAG, "updateViewLayout err", t);
+                    }
                 }
             }
         });
@@ -537,6 +543,33 @@ public final class OverlayController {
             secondaryLineView.setVisibility(View.GONE);
         }
         overlayRoot.setVisibility(View.VISIBLE);
+        syncWindowWidthAndLayout();
+    }
+
+    private void syncWindowWidthAndLayout() {
+        if (overlayRoot == null || pillContainer == null || attachedWm == null
+                || attachedContext == null || currentParams == null) {
+            return;
+        }
+        int maxWindowW = computeMaxPillWidth(attachedContext, attachedDisplay);
+        updateMaxPillWidth(attachedContext, attachedDisplay);
+
+        // Using an explicit pixel width (instead of WRAP_CONTENT) bypasses Android
+        // ViewRootImpl.measureHierarchy()'s 320dp dialog-width clamp on overlay windows.
+        int wSpec = View.MeasureSpec.makeMeasureSpec(maxWindowW, View.MeasureSpec.AT_MOST);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        pillContainer.measure(wSpec, hSpec);
+        int measuredW = pillContainer.getMeasuredWidth();
+        int desiredW = measuredW > 0
+                ? Math.min(maxWindowW, measuredW + dp(attachedContext, 4))
+                : maxWindowW;
+        currentParams.width = desiredW;
+        applyPositionToParams(attachedContext, currentParams);
+        try {
+            attachedWm.updateViewLayout(overlayRoot, currentParams);
+        } catch (Throwable t) {
+            Log.w(TAG, "updateViewLayout err", t);
+        }
     }
 
     public void detach() {
