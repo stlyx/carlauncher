@@ -647,6 +647,20 @@ public final class LyricsEngine {
         return currentPlayerPkg.isEmpty() ? "未检测到播放" : currentPlayerPkg;
     }
 
+    public boolean hasActiveTrack() {
+        return !currentTitle.isEmpty();
+    }
+
+    public boolean isCurrentlyPlaying() {
+        return !currentTitle.isEmpty() && isPlayingState(currentPlaybackState);
+    }
+
+    public String getTrackTitleArtist() {
+        if (currentTitle.isEmpty()) return "";
+        return getPlayerDisplayName() + " · " + currentTitle
+                + (currentArtist.isEmpty() ? "" : (" - " + currentArtist));
+    }
+
     public String getTrackSummary() {
         if (currentTitle.isEmpty()) return "当前无目标音乐播放";
         String stateTag = isPlayingState(currentPlaybackState) ? "▶ " : "⏸ ";
