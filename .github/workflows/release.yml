@@ -29,6 +29,7 @@ jobs:
       - name: Check out the tagged commit
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Validate release version
@@ -101,12 +102,34 @@ jobs:
 
       - name: Publish GitHub Release
         shell: bash
-        working-directory: build/release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          prev_tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
+            | awk -v cur="$RELEASE_TAG" '$0 != cur && !found { print; found = 1 }')
+          tag_body=$(git tag -l --format='%(contents)' "$RELEASE_TAG" | sed -e 's/[[:space:]]*$//')
+
+          if [[ -n "$tag_body" && "$tag_body" != "Release $RELEASE_TAG" ]]; then
+            printf '%s\n' "$tag_body" > "$notes_file"
+          else
+            printf '### 更新内容\n\n' > "$notes_file"
+            if [[ -n "$prev_tag" ]]; then
+              git log --no-merges --pretty=format:'- %s (%h)' "${prev_tag}..${RELEASE_TAG}" \
+                | grep -vE '^- Bump version to v' >> "$notes_file" || true
+            else
+              git log -n 10 --no-merges --pretty=format:'- %s (%h)' "$RELEASE_TAG" >> "$notes_file" || true
+            fi
+            printf '\n' >> "$notes_file"
+          fi
+
+          if [[ -n "$prev_tag" ]]; then
+            printf '\n**完整变更**：https://github.com/%s/compare/%s...%s\n' "$GH_REPO" "$prev_tag" "$RELEASE_TAG" >> "$notes_file"
+          fi
+
+          cd build/release
           gh release create "$RELEASE_TAG" --verify-tag \
-            --title "Car+助手 $RELEASE_TAG" --generate-notes \
+            --title "Car+助手 $RELEASE_TAG" --notes-file "$notes_file" \
             "$PRIMARY_APK_NAME" "$PRIMARY_APK_NAME.sha256" \
             "$ALT_APK_NAME" "$ALT_APK_NAME.sha256"
