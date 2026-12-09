@@ -37,9 +37,10 @@ import android.widget.TextView;
 public final class OverlayController {
 
     private static final String TAG = "CarLyrics";
-    private static final int SECONDARY_TEXT_COLOR = Color.parseColor("#E0EBF8");
-    private static final long PROMOTE_DURATION_MS = 320L;
-    private static final Interpolator PROMOTE_INTERPOLATOR = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
+    private static final int SECONDARY_TEXT_COLOR = Color.parseColor("#E6EFFA");
+    private static final float SECONDARY_REST_ALPHA = 0.80f;
+    private static final long PROMOTE_DURATION_MS = 420L;
+    private static final Interpolator PROMOTE_INTERPOLATOR = new PathInterpolator(0.35f, 0.0f, 0.20f, 1.0f);
 
     private final Context appContext;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -295,8 +296,8 @@ public final class OverlayController {
     }
 
     private boolean addOverlayView(Context ctx, WindowManager wm, final Display targetDisplay, final String method) {
-        LinearLayout root = buildOverlayView(ctx, targetDisplay);
-        WindowManager.LayoutParams lp = buildLayoutParams(ctx);
+        FrameLayout root = buildOverlayView(ctx, targetDisplay);
+        WindowManager.LayoutParams lp = buildLayoutParams(ctx, targetDisplay);
 
         root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
@@ -370,10 +371,68 @@ public final class OverlayController {
         }
     }
 
-    private LinearLayout buildOverlayView(Context ctx, Display targetDisplay) {
-        LinearLayout wrapper = new LinearLayout(ctx);
-        wrapper.setOrientation(LinearLayout.VERTICAL);
-        wrapper.setGravity(Gravity.CENTER_HORIZONTAL);
+    private int computeFixedWindowHeight(Context ctx, Display targetDisplay) {
+        int sp = LyricPrefs.getFontSizeSp(appContext);
+        int subSp = Math.max(12, Math.round(sp * 0.72f));
+        // Reserve room for up to 2 primary + 2 secondary lines + pill padding + smooth animation travel.
+        int neededDp = Math.round(sp * 2.8f + subSp * 2.8f + 78f);
+        int desiredPx = dp(ctx, Math.max(140, neededDp));
+
+        int dispH = 0;
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                WindowManager wm = ctx.getSystemService(WindowManager.class);
+                if (wm != null) {
+                    dispH = wm.getMaximumWindowMetrics().getBounds().height();
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (dispH <= 0 && targetDisplay != null) {
+            DisplayMetrics dm = new DisplayMetrics();
+            targetDisplay.getRealMetrics(dm);
+            dispH = dm.heightPixels;
+        }
+        if (dispH <= 0) {
+            dispH = ctx.getResources().getDisplayMetrics().heightPixels;
+        }
+        if (dispH > 0) {
+            desiredPx = Math.min(desiredPx, Math.max(dp(ctx, 120), dispH - dp(ctx, 12)));
+        }
+        return desiredPx;
+    }
+
+    private int computeTopHeadroomPx(Context ctx) {
+        int pos = LyricPrefs.getPosition(appContext);
+        if (pos == LyricPrefs.POS_BOTTOM) {
+            return 0;
+        }
+        int yOffDp = LyricPrefs.getYOffsetDp(appContext);
+        int phoneStatusExtra = (requestedDisplayId == Display.DEFAULT_DISPLAY) ? 36 : 0;
+        int baseYDp = yOffDp + phoneStatusExtra + (pos == LyricPrefs.POS_UPPER_MID ? 80 : 0);
+        return Math.min(dp(ctx, 16), dp(ctx, Math.max(0, baseYDp)));
+    }
+
+    private void applyPillAnchorInWrapper(Context ctx) {
+        if (pillContainer == null) return;
+        FrameLayout.LayoutParams lp = (pillContainer.getLayoutParams() instanceof FrameLayout.LayoutParams)
+                ? (FrameLayout.LayoutParams) pillContainer.getLayoutParams()
+                : new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        int pos = LyricPrefs.getPosition(appContext);
+        if (pos == LyricPrefs.POS_BOTTOM) {
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.topMargin = 0;
+            lp.bottomMargin = 0;
+        } else {
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.topMargin = computeTopHeadroomPx(ctx);
+            lp.bottomMargin = 0;
+        }
+        pillContainer.setLayoutParams(lp);
+    }
+
+    private FrameLayout buildOverlayView(Context ctx, Display targetDisplay) {
+        FrameLayout wrapper = new FrameLayout(ctx);
         wrapper.setClipChildren(false);
         wrapper.setClipToPadding(false);
 
@@ -398,6 +457,7 @@ public final class OverlayController {
 
         secondaryLineView = new OutlinedTextView(ctx);
         secondaryLineView.setTextColor(SECONDARY_TEXT_COLOR);
+        secondaryLineView.setAlpha(SECONDARY_REST_ALPHA);
         secondaryLineView.setTypeface(Typeface.DEFAULT_BOLD);
         secondaryLineView.setGravity(Gravity.CENTER);
         secondaryLineView.setMaxLines(2);
@@ -428,17 +488,19 @@ public final class OverlayController {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         pillContainer.bindChildren(linesColumn, exitingPrimaryView);
 
-        wrapper.addView(pillContainer, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        wrapper.addView(pillContainer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
         wrapper.setVisibility(View.GONE);
 
         applyFontSettings(ctx);
-        applyBackgroundStyle(ctx, wrapper);
+        applyBackgroundStyle(ctx);
+        applyPillAnchorInWrapper(ctx);
         updateMaxPillWidth(ctx, targetDisplay);
         return wrapper;
     }
 
-    private void applyBackgroundStyle(Context ctx, View rootView) {
+    private void applyBackgroundStyle(Context ctx) {
         if (pillContainer == null) return;
         int alphaPct = LyricPrefs.getBgAlphaPct(appContext);
         int sp = LyricPrefs.getFontSizeSp(appContext);
@@ -451,9 +513,6 @@ public final class OverlayController {
             int padH = dp(ctx, 6);
             int padV = dp(ctx, 1);
             pillContainer.setPadding(padH, padV, padH, padV);
-            if (rootView != null) {
-                rootView.setPadding(0, dp(ctx, 10), 0, 0);
-            }
             float primaryStrokeW = Math.max(3f, dp(ctx, sp >= 32 ? 4 : 3));
             if (primaryLineView != null) {
                 primaryLineView.setOutlineStyle(true, primaryStrokeW, Color.argb(235, 0, 0, 0));
@@ -483,9 +542,6 @@ public final class OverlayController {
             int padH = dp(ctx, 18);
             int padV = dp(ctx, 6);
             pillContainer.setPadding(padH, padV, padH, padV);
-            if (rootView != null) {
-                rootView.setPadding(0, 0, 0, 0);
-            }
             if (primaryLineView != null) {
                 primaryLineView.setOutlineStyle(false, 0f, Color.TRANSPARENT);
                 primaryLineView.setShadowLayer(4f, 0f, 1.5f, Color.argb(210, 0, 0, 0));
@@ -501,15 +557,20 @@ public final class OverlayController {
         }
     }
 
-    private WindowManager.LayoutParams buildLayoutParams(Context ctx) {
+    private WindowManager.LayoutParams buildLayoutParams(Context ctx, Display targetDisplay) {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
 
+        // Use fixed pixel bounds (with click-through transparent space) so lyric updates
+        // NEVER trigger synchronous WindowManager.relayoutWindow() / BLAST surface resizes.
+        int fixedW = computeMaxPillWidth(ctx, targetDisplay);
+        int fixedH = computeFixedWindowHeight(ctx, targetDisplay);
+
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
+                fixedW,
+                fixedH,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 flags,
                 PixelFormat.TRANSLUCENT);
@@ -527,16 +588,15 @@ public final class OverlayController {
         int yOffDp = LyricPrefs.getYOffsetDp(appContext);
         int xOffDp = LyricPrefs.getXOffsetDp(appContext);
         int phoneStatusExtra = (requestedDisplayId == Display.DEFAULT_DISPLAY) ? 36 : 0;
-        int topHeadroomPx = (LyricPrefs.getBgAlphaPct(appContext) <= 0) ? dp(ctx, 10) : 0;
         if (pos == LyricPrefs.POS_BOTTOM) {
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.y = dp(ctx, yOffDp);
         } else if (pos == LyricPrefs.POS_UPPER_MID) {
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = Math.max(0, dp(ctx, yOffDp + phoneStatusExtra + 80) - topHeadroomPx);
+            lp.y = Math.max(0, dp(ctx, yOffDp + phoneStatusExtra + 80) - computeTopHeadroomPx(ctx));
         } else {
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = Math.max(0, dp(ctx, yOffDp + phoneStatusExtra) - topHeadroomPx);
+            lp.y = Math.max(0, dp(ctx, yOffDp + phoneStatusExtra) - computeTopHeadroomPx(ctx));
         }
         lp.x = dp(ctx, xOffDp);
     }
@@ -571,17 +631,11 @@ public final class OverlayController {
                 }
                 cancelActiveTransition();
                 applyFontSettings(attachedContext);
-                applyBackgroundStyle(attachedContext, overlayRoot);
+                applyBackgroundStyle(attachedContext);
+                applyPillAnchorInWrapper(attachedContext);
                 updateMaxPillWidth(attachedContext, attachedDisplay);
+                syncWindowBoundsAndPosition();
                 applyCurrentTextToViews();
-                if (!isShowingContent) {
-                    applyPositionToParams(attachedContext, currentParams);
-                    try {
-                        attachedWm.updateViewLayout(overlayRoot, currentParams);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "updateViewLayout err", t);
-                    }
-                }
             }
         });
     }
@@ -650,7 +704,21 @@ public final class OverlayController {
         resetLineVisualState();
     }
 
+    private void setTransitionHardwareLayers(boolean enabled) {
+        int layerType = enabled ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE;
+        if (primaryLineView != null && primaryLineView.getLayerType() != layerType) {
+            primaryLineView.setLayerType(layerType, null);
+        }
+        if (secondaryLineView != null && secondaryLineView.getLayerType() != layerType) {
+            secondaryLineView.setLayerType(layerType, null);
+        }
+        if (exitingPrimaryView != null && exitingPrimaryView.getLayerType() != layerType) {
+            exitingPrimaryView.setLayerType(layerType, null);
+        }
+    }
+
     private void resetLineVisualState() {
+        setTransitionHardwareLayers(false);
         if (primaryLineView != null) {
             primaryLineView.setTranslationY(0f);
             primaryLineView.setScaleX(1f);
@@ -660,7 +728,7 @@ public final class OverlayController {
         }
         if (secondaryLineView != null) {
             secondaryLineView.setTranslationY(0f);
-            secondaryLineView.setAlpha(1f);
+            secondaryLineView.setAlpha(SECONDARY_REST_ALPHA);
         }
         if (exitingPrimaryView != null) {
             exitingPrimaryView.setTranslationY(0f);
@@ -673,8 +741,8 @@ public final class OverlayController {
 
     /**
      * Smoothly glides the previous secondary lyric line up into the primary slot
-     * (interpolating position, scale, opacity, and brightness) while gently fading
-     * out the old primary line and revealing the new secondary line underneath.
+     * using pure GPU RenderNode transforms inside a fixed-size overlay window
+     * (zero WindowManager relayouts or per-frame text re-rasterization).
      */
     private void applyPromotedLineTransition(final String exitingPrimaryText) {
         if (overlayRoot == null || pillContainer == null || linesColumn == null
@@ -685,22 +753,24 @@ public final class OverlayController {
             return;
         }
 
-        // Snapshot resting layout geometry before mutating text
+        // Snapshot true wrapper-relative screen Y centers before mutating text
         cancelActiveTransition();
         final int gen = transitionGeneration;
 
-        final float oldPrimaryCenterY = primaryLineView.getTop() + primaryLineView.getHeight() * 0.5f;
-        final float oldSecondaryCenterY = secondaryLineView.getTop() + secondaryLineView.getHeight() * 0.5f;
-        final int oldStageHeight = linesColumn.getHeight();
+        final int oldPillTop = pillContainer.getTop();
+        final int oldColTop = linesColumn.getTop();
+        final float oldPrimaryScreenY = oldPillTop + oldColTop
+                + primaryLineView.getTop() + primaryLineView.getHeight() * 0.5f;
+        final float oldSecondaryScreenY = oldPillTop + oldColTop
+                + secondaryLineView.getTop() + secondaryLineView.getHeight() * 0.5f;
         final float fallbackLineH = Math.max(dp(attachedContext, 24), primaryLineView.getLineHeight());
 
         final int sp = LyricPrefs.getFontSizeSp(appContext);
         final int subSp = Math.max(12, Math.round(sp * 0.72f));
         final float startScale = Math.max(0.55f, Math.min(0.95f, (float) subSp / (float) Math.max(1, sp)));
-        final boolean isBottomAnchored = LyricPrefs.getPosition(appContext) == LyricPrefs.POS_BOTTOM;
         final boolean hasNextSecondary = LyricPrefs.isTwoLines(appContext) && !lastSecondaryText.isEmpty();
 
-        // Populate new primary/secondary + ghost exiting primary
+        // Update texts without calling WindowManager.updateViewLayout()
         primaryLineView.setText(lastPrimaryText);
         if (hasNextSecondary) {
             secondaryLineView.setText(lastSecondaryText);
@@ -718,7 +788,6 @@ public final class OverlayController {
         }
 
         overlayRoot.setVisibility(View.VISIBLE);
-        syncWindowWidthAndLayout();
 
         final ViewTreeObserver vto = pillContainer.getViewTreeObserver();
         if (vto == null || !vto.isAlive()) {
@@ -741,32 +810,37 @@ public final class OverlayController {
                     return true;
                 }
 
-                int newStageHeight = linesColumn.getHeight();
-                float stageShiftY = isBottomAnchored ? (float) (oldStageHeight - newStageHeight) : 0f;
+                int newPillTop = pillContainer.getTop();
+                int newColTop = linesColumn.getTop();
+                float newPrimaryScreenY = newPillTop + newColTop
+                        + primaryLineView.getTop() + primaryLineView.getHeight() * 0.5f;
+                float rawStartDy = oldSecondaryScreenY > 0f
+                        ? (oldSecondaryScreenY - newPrimaryScreenY)
+                        : (fallbackLineH * 0.92f);
+                final float startDy = Math.max(-fallbackLineH * 1.5f, Math.min(rawStartDy, fallbackLineH * 2.5f));
 
-                float newPrimaryCenterY = primaryLineView.getTop() + primaryLineView.getHeight() * 0.5f;
-                float rawStartDy = (oldSecondaryCenterY - stageShiftY) - newPrimaryCenterY;
-                if (oldSecondaryCenterY <= 0f || rawStartDy < fallbackLineH * 0.30f) {
-                    rawStartDy = fallbackLineH * 0.92f;
-                }
-                final float startDy = Math.min(rawStartDy, fallbackLineH * 2.2f);
-
-                float exitingCenterNow = exitingPrimaryView.getHeight() * 0.5f;
-                final float exitStartY = (oldPrimaryCenterY - stageShiftY) - exitingCenterNow;
-                final float exitEndY = exitStartY - Math.max(dp(attachedContext, 14), startDy * 0.68f);
-                final float subStartY = Math.max(dp(attachedContext, 9), Math.min(dp(attachedContext, 20), startDy * 0.45f));
+                float newExitingScreenY = newPillTop + exitingPrimaryView.getTop()
+                        + exitingPrimaryView.getHeight() * 0.5f;
+                final float exitStartY = oldPrimaryScreenY > 0f
+                        ? (oldPrimaryScreenY - newExitingScreenY)
+                        : 0f;
+                final float exitTravel = Math.max(dp(attachedContext, 20), Math.max(fallbackLineH * 0.65f, Math.abs(startDy) * 0.72f));
+                final float exitEndY = exitStartY - exitTravel;
+                final float subStartY = Math.max(dp(attachedContext, 10), Math.min(dp(attachedContext, 22), Math.max(fallbackLineH * 0.45f, Math.abs(startDy) * 0.48f)));
 
                 primaryLineView.setPivotX(primaryLineView.getWidth() * 0.5f);
                 primaryLineView.setPivotY(primaryLineView.getHeight() * 0.5f);
                 exitingPrimaryView.setPivotX(exitingPrimaryView.getWidth() * 0.5f);
                 exitingPrimaryView.setPivotY(exitingPrimaryView.getHeight() * 0.5f);
 
-                // Apply frame-0 visual state immediately before the first draw (zero flash)
+                // Cache views into GPU hardware textures for zero CPU redraws during animation
+                setTransitionHardwareLayers(true);
+
+                // Apply frame-0 state matching pre-transition screen positions (zero flash / jump)
                 primaryLineView.setTranslationY(startDy);
                 primaryLineView.setScaleX(startScale);
                 primaryLineView.setScaleY(startScale);
-                primaryLineView.setAlpha(0.86f);
-                primaryLineView.setTextColor(SECONDARY_TEXT_COLOR);
+                primaryLineView.setAlpha(SECONDARY_REST_ALPHA);
 
                 if (exitingPrimaryView.getVisibility() == View.VISIBLE) {
                     exitingPrimaryView.setTranslationY(exitStartY);
@@ -793,9 +867,9 @@ public final class OverlayController {
                         float p = (Float) animation.getAnimatedValue();
                         float linearT = animation.getAnimatedFraction();
 
-                        // 1. Old primary line drifts upward & fades out swiftly
+                        // 1. Old primary line glides up & dissolves cleanly
                         if (exitingPrimaryView.getVisibility() == View.VISIBLE) {
-                            float exitFade = Math.min(1f, linearT / 0.62f);
+                            float exitFade = Math.min(1f, linearT / 0.58f);
                             float exitAlpha = 1f - exitFade * exitFade;
                             exitingPrimaryView.setTranslationY(lerp(exitStartY, exitEndY, p));
                             float exitScale = lerp(1f, 0.94f, p);
@@ -804,20 +878,19 @@ public final class OverlayController {
                             exitingPrimaryView.setAlpha(Math.max(0f, exitAlpha));
                         }
 
-                        // 2. Promoted secondary line glides up into primary slot, scaling & brightening
+                        // 2. Promoted line smoothly glides up, scales up, and brightens via GPU layer
                         primaryLineView.setTranslationY(lerp(startDy, 0f, p));
                         float sc = lerp(startScale, 1f, p);
                         primaryLineView.setScaleX(sc);
                         primaryLineView.setScaleY(sc);
-                        primaryLineView.setAlpha(lerp(0.86f, 1f, p));
-                        primaryLineView.setTextColor(blendColor(SECONDARY_TEXT_COLOR, Color.WHITE, p));
+                        primaryLineView.setAlpha(lerp(SECONDARY_REST_ALPHA, 1f, p));
 
-                        // 3. New secondary line rises gently into place with a slight stagger
+                        // 3. New secondary line rises gently underneath with subtle stagger
                         if (hasNextSecondary) {
-                            float subRaw = Math.max(0f, Math.min(1f, (linearT - 0.14f) / 0.86f));
+                            float subRaw = Math.max(0f, Math.min(1f, (linearT - 0.18f) / 0.82f));
                             float subEase = PROMOTE_INTERPOLATOR.getInterpolation(subRaw);
                             secondaryLineView.setTranslationY(lerp(subStartY, 0f, subEase));
-                            secondaryLineView.setAlpha(subEase);
+                            secondaryLineView.setAlpha(subEase * SECONDARY_REST_ALPHA);
                         }
                     }
                 });
@@ -827,7 +900,6 @@ public final class OverlayController {
                         if (gen != transitionGeneration) return;
                         activeTransition = null;
                         resetLineVisualState();
-                        syncWindowWidthAndLayout();
                     }
                 });
                 activeTransition = anim;
@@ -840,15 +912,6 @@ public final class OverlayController {
 
     private static float lerp(float a, float b, float t) {
         return a + (b - a) * t;
-    }
-
-    private static int blendColor(int c1, int c2, float t) {
-        float inv = 1f - t;
-        int a = Math.round(Color.alpha(c1) * inv + Color.alpha(c2) * t);
-        int r = Math.round(Color.red(c1) * inv + Color.red(c2) * t);
-        int g = Math.round(Color.green(c1) * inv + Color.green(c2) * t);
-        int b = Math.round(Color.blue(c1) * inv + Color.blue(c2) * t);
-        return Color.argb(a, r, g, b);
     }
 
     private void applyCurrentTextToViews() {
@@ -867,27 +930,14 @@ public final class OverlayController {
             secondaryLineView.setVisibility(View.GONE);
         }
         overlayRoot.setVisibility(View.VISIBLE);
-        syncWindowWidthAndLayout();
     }
 
-    private void syncWindowWidthAndLayout() {
-        if (overlayRoot == null || pillContainer == null || attachedWm == null
-                || attachedContext == null || currentParams == null) {
+    private void syncWindowBoundsAndPosition() {
+        if (overlayRoot == null || attachedWm == null || attachedContext == null || currentParams == null) {
             return;
         }
-        int maxWindowW = computeMaxPillWidth(attachedContext, attachedDisplay);
-        updateMaxPillWidth(attachedContext, attachedDisplay);
-
-        // Using an explicit pixel width (instead of WRAP_CONTENT) bypasses Android
-        // ViewRootImpl.measureHierarchy()'s 320dp dialog-width clamp on overlay windows.
-        int wSpec = View.MeasureSpec.makeMeasureSpec(maxWindowW, View.MeasureSpec.AT_MOST);
-        int hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
-        pillContainer.measure(wSpec, hSpec);
-        int measuredW = pillContainer.getMeasuredWidth();
-        int desiredW = measuredW > 0
-                ? Math.min(maxWindowW, measuredW + dp(attachedContext, 4))
-                : maxWindowW;
-        currentParams.width = desiredW;
+        currentParams.width = computeMaxPillWidth(attachedContext, attachedDisplay);
+        currentParams.height = computeFixedWindowHeight(attachedContext, attachedDisplay);
         applyPositionToParams(attachedContext, currentParams);
         try {
             attachedWm.updateViewLayout(overlayRoot, currentParams);
