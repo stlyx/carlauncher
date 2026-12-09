@@ -40,7 +40,12 @@ public final class OverlayController {
     private static final int SECONDARY_TEXT_COLOR = Color.parseColor("#E6EFFA");
     private static final float SECONDARY_REST_ALPHA = 0.80f;
     private static final long PROMOTE_DURATION_MS = 420L;
+    private static final long CROSSFADE_DURATION_MS = 280L;
+    private static final long FADE_IN_DURATION_MS = 240L;
+    private static final long FADE_OUT_DURATION_MS = 220L;
+    private static final long TRANSITION_WATCHDOG_EXTRA_MS = 280L;
     private static final Interpolator PROMOTE_INTERPOLATOR = new PathInterpolator(0.35f, 0.0f, 0.20f, 1.0f);
+    private static final Interpolator CROSSFADE_INTERPOLATOR = new PathInterpolator(0.40f, 0.0f, 0.20f, 1.0f);
 
     private final Context appContext;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -56,13 +61,17 @@ public final class OverlayController {
     private LinearLayout linesColumn;
     private OutlinedTextView primaryLineView;
     private OutlinedTextView secondaryLineView;
+    private LinearLayout exitingColumn;
     private OutlinedTextView exitingPrimaryView;
+    private OutlinedTextView exitingSecondaryView;
     private WindowManager.LayoutParams currentParams;
     private Context attachedContext;
     private Display attachedDisplay;
 
     private ValueAnimator activeTransition;
     private ViewTreeObserver.OnPreDrawListener pendingPreDraw;
+    private Runnable transitionWatchdog;
+    private boolean fadingOut = false;
     private int transitionGeneration = 0;
 
     private int requestedDisplayId = Display.INVALID_DISPLAY;
@@ -369,6 +378,9 @@ public final class OverlayController {
         if (exitingPrimaryView != null) {
             exitingPrimaryView.setMaxWidth(textMaxW);
         }
+        if (exitingSecondaryView != null) {
+            exitingSecondaryView.setMaxWidth(textMaxW);
+        }
     }
 
     private int computeFixedWindowHeight(Context ctx, Display targetDisplay) {
@@ -467,6 +479,13 @@ public final class OverlayController {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(ctx, 2);
 
+        exitingColumn = new LinearLayout(ctx);
+        exitingColumn.setOrientation(LinearLayout.VERTICAL);
+        exitingColumn.setGravity(Gravity.CENTER_HORIZONTAL);
+        exitingColumn.setClipChildren(false);
+        exitingColumn.setClipToPadding(false);
+        exitingColumn.setVisibility(View.GONE);
+
         exitingPrimaryView = new OutlinedTextView(ctx);
         exitingPrimaryView.setTextColor(Color.WHITE);
         exitingPrimaryView.setTypeface(Typeface.DEFAULT_BOLD);
@@ -474,19 +493,35 @@ public final class OverlayController {
         exitingPrimaryView.setMaxLines(2);
         exitingPrimaryView.setEllipsize(TextUtils.TruncateAt.END);
         exitingPrimaryView.setPadding(textPadH, textPadV, textPadH, textPadV);
-        exitingPrimaryView.setVisibility(View.GONE);
+
+        exitingSecondaryView = new OutlinedTextView(ctx);
+        exitingSecondaryView.setTextColor(SECONDARY_TEXT_COLOR);
+        exitingSecondaryView.setAlpha(SECONDARY_REST_ALPHA);
+        exitingSecondaryView.setTypeface(Typeface.DEFAULT_BOLD);
+        exitingSecondaryView.setGravity(Gravity.CENTER);
+        exitingSecondaryView.setMaxLines(2);
+        exitingSecondaryView.setEllipsize(TextUtils.TruncateAt.END);
+        exitingSecondaryView.setPadding(textPadH, dp(ctx, 1), textPadH, dp(ctx, 1));
+        exitingSecondaryView.setVisibility(View.GONE);
+        LinearLayout.LayoutParams exitSubLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        exitSubLp.topMargin = dp(ctx, 2);
 
         linesColumn.addView(primaryLineView, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         linesColumn.addView(secondaryLineView, subLp);
 
+        exitingColumn.addView(exitingPrimaryView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        exitingColumn.addView(exitingSecondaryView, exitSubLp);
+
         pillContainer.addView(linesColumn, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        pillContainer.addView(exitingPrimaryView, new FrameLayout.LayoutParams(
+        pillContainer.addView(exitingColumn, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL));
-        pillContainer.bindChildren(linesColumn, exitingPrimaryView);
+        pillContainer.bindChildren(linesColumn, exitingColumn);
 
         wrapper.addView(pillContainer, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -522,10 +557,14 @@ public final class OverlayController {
                 exitingPrimaryView.setOutlineStyle(true, primaryStrokeW, Color.argb(235, 0, 0, 0));
                 exitingPrimaryView.setShadowLayer(6f, 0f, 2f, Color.argb(235, 0, 0, 0));
             }
+            float secondaryStrokeW = Math.max(2f, dp(ctx, sp >= 32 ? 3 : 2));
             if (secondaryLineView != null) {
-                float strokeW = Math.max(2f, dp(ctx, sp >= 32 ? 3 : 2));
-                secondaryLineView.setOutlineStyle(true, strokeW, Color.argb(220, 0, 0, 0));
+                secondaryLineView.setOutlineStyle(true, secondaryStrokeW, Color.argb(220, 0, 0, 0));
                 secondaryLineView.setShadowLayer(5f, 0f, 1.5f, Color.argb(220, 0, 0, 0));
+            }
+            if (exitingSecondaryView != null) {
+                exitingSecondaryView.setOutlineStyle(true, secondaryStrokeW, Color.argb(220, 0, 0, 0));
+                exitingSecondaryView.setShadowLayer(5f, 0f, 1.5f, Color.argb(220, 0, 0, 0));
             }
         } else {
             int alpha = (int) (alphaPct * 2.55f);
@@ -553,6 +592,10 @@ public final class OverlayController {
             if (secondaryLineView != null) {
                 secondaryLineView.setOutlineStyle(false, 0f, Color.TRANSPARENT);
                 secondaryLineView.setShadowLayer(3f, 0f, 1f, Color.argb(180, 0, 0, 0));
+            }
+            if (exitingSecondaryView != null) {
+                exitingSecondaryView.setOutlineStyle(false, 0f, Color.TRANSPARENT);
+                exitingSecondaryView.setShadowLayer(3f, 0f, 1f, Color.argb(180, 0, 0, 0));
             }
         }
     }
@@ -609,11 +652,20 @@ public final class OverlayController {
             exitingPrimaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         }
         int subSp = Math.max(12, Math.round(sp * 0.72f));
+        int subTopMargin = dp(ctx, sp >= 30 ? 3 : 2);
         secondaryLineView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subSp);
         LinearLayout.LayoutParams subLp = (LinearLayout.LayoutParams) secondaryLineView.getLayoutParams();
         if (subLp != null) {
-            subLp.topMargin = dp(ctx, sp >= 30 ? 3 : 2);
+            subLp.topMargin = subTopMargin;
             secondaryLineView.setLayoutParams(subLp);
+        }
+        if (exitingSecondaryView != null) {
+            exitingSecondaryView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subSp);
+            LinearLayout.LayoutParams exitSubLp = (LinearLayout.LayoutParams) exitingSecondaryView.getLayoutParams();
+            if (exitSubLp != null) {
+                exitSubLp.topMargin = subTopMargin;
+                exitingSecondaryView.setLayoutParams(exitSubLp);
+            }
         }
     }
 
@@ -648,6 +700,10 @@ public final class OverlayController {
                 String nextSecondary = secondary == null ? "" : secondary;
                 boolean nextVisible = visible && !nextPrimary.isEmpty();
 
+                if (!nextVisible && !isShowingContent && fadingOut) {
+                    return;
+                }
+
                 if (nextVisible == isShowingContent
                         && nextPrimary.equals(lastPrimaryText)
                         && nextSecondary.equals(lastSecondaryText)
@@ -656,26 +712,48 @@ public final class OverlayController {
                     return;
                 }
 
-                boolean twoLines = LyricPrefs.isTwoLines(appContext);
-                boolean shouldPromote = isShowingContent && nextVisible
-                        && twoLines
+                boolean wasVisible = isShowingContent
+                        && !fadingOut
                         && overlayRoot != null
-                        && overlayRoot.getVisibility() == View.VISIBLE
+                        && overlayRoot.getVisibility() == View.VISIBLE;
+                boolean wasFadingOut = fadingOut && pillContainer != null;
+                float resumeAlpha = wasFadingOut ? Math.max(0f, Math.min(1f, pillContainer.getAlpha())) : 0f;
+
+                boolean twoLines = LyricPrefs.isTwoLines(appContext);
+                boolean prevSecondaryVisible = secondaryLineView != null
+                        && secondaryLineView.getVisibility() == View.VISIBLE;
+                boolean shouldPromote = wasVisible && nextVisible
+                        && twoLines
                         && primaryLineView != null
                         && secondaryLineView != null
+                        && exitingColumn != null
                         && exitingPrimaryView != null
                         && linesColumn != null
-                        && secondaryLineView.getVisibility() == View.VISIBLE
+                        && prevSecondaryVisible
                         && !lastSecondaryText.isEmpty()
                         && nextPrimary.equals(lastSecondaryText);
 
                 String prevPrimary = lastPrimaryText;
+                String prevSecondary = lastSecondaryText;
                 lastPrimaryText = nextPrimary;
                 lastSecondaryText = nextSecondary;
                 isShowingContent = nextVisible;
 
+                if (overlayRoot == null || pillContainer == null || linesColumn == null
+                        || primaryLineView == null || secondaryLineView == null) {
+                    cancelActiveTransition();
+                    applyCurrentTextToViews();
+                    return;
+                }
+
                 if (shouldPromote) {
                     applyPromotedLineTransition(prevPrimary);
+                } else if (wasVisible && nextVisible) {
+                    applyCrossFadeTransition(prevPrimary, prevSecondary, prevSecondaryVisible);
+                } else if (!wasVisible && nextVisible) {
+                    applyVisibilityFadeIn(resumeAlpha);
+                } else if (wasVisible && !nextVisible) {
+                    applyVisibilityFadeOut();
                 } else {
                     cancelActiveTransition();
                     applyCurrentTextToViews();
@@ -684,8 +762,49 @@ public final class OverlayController {
         });
     }
 
+    private void clearTransitionWatchdog() {
+        if (transitionWatchdog != null) {
+            mainHandler.removeCallbacks(transitionWatchdog);
+            transitionWatchdog = null;
+        }
+    }
+
+    private void scheduleTransitionWatchdog(final int gen, long timeoutMs, final boolean hideOnComplete) {
+        clearTransitionWatchdog();
+        transitionWatchdog = new Runnable() {
+            @Override
+            public void run() {
+                if (gen != transitionGeneration) return;
+                transitionWatchdog = null;
+                if (pendingPreDraw != null && pillContainer != null) {
+                    try {
+                        ViewTreeObserver vto = pillContainer.getViewTreeObserver();
+                        if (vto != null && vto.isAlive()) {
+                            vto.removeOnPreDrawListener(pendingPreDraw);
+                        }
+                    } catch (Throwable ignored) {}
+                    pendingPreDraw = null;
+                }
+                if (activeTransition != null) {
+                    try {
+                        activeTransition.cancel();
+                    } catch (Throwable ignored) {}
+                    activeTransition = null;
+                }
+                fadingOut = false;
+                resetLineVisualState();
+                if (hideOnComplete && !isShowingContent && overlayRoot != null) {
+                    overlayRoot.setVisibility(View.GONE);
+                }
+            }
+        };
+        mainHandler.postDelayed(transitionWatchdog, timeoutMs);
+    }
+
     private void cancelActiveTransition() {
         transitionGeneration++;
+        fadingOut = false;
+        clearTransitionWatchdog();
         if (pendingPreDraw != null && pillContainer != null) {
             try {
                 ViewTreeObserver vto = pillContainer.getViewTreeObserver();
@@ -704,21 +823,49 @@ public final class OverlayController {
         resetLineVisualState();
     }
 
-    private void setTransitionHardwareLayers(boolean enabled) {
-        int layerType = enabled ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE;
-        if (primaryLineView != null && primaryLineView.getLayerType() != layerType) {
-            primaryLineView.setLayerType(layerType, null);
-        }
-        if (secondaryLineView != null && secondaryLineView.getLayerType() != layerType) {
-            secondaryLineView.setLayerType(layerType, null);
-        }
-        if (exitingPrimaryView != null && exitingPrimaryView.getLayerType() != layerType) {
-            exitingPrimaryView.setLayerType(layerType, null);
+    private static void setViewLayerType(View v, int layerType) {
+        if (v != null && v.getLayerType() != layerType) {
+            v.setLayerType(layerType, null);
         }
     }
 
+    private void setPromoteHardwareLayers(boolean enabled) {
+        int layerType = enabled ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE;
+        setViewLayerType(primaryLineView, layerType);
+        setViewLayerType(secondaryLineView, layerType);
+        setViewLayerType(exitingPrimaryView, layerType);
+    }
+
+    private void setCrossFadeHardwareLayers(boolean enabled) {
+        int layerType = enabled ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE;
+        setViewLayerType(linesColumn, layerType);
+        setViewLayerType(exitingColumn, layerType);
+    }
+
+    private void setPillHardwareLayer(boolean enabled) {
+        int layerType = enabled ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_NONE;
+        setViewLayerType(pillContainer, layerType);
+    }
+
+    private void clearAllHardwareLayers() {
+        setViewLayerType(pillContainer, View.LAYER_TYPE_NONE);
+        setViewLayerType(linesColumn, View.LAYER_TYPE_NONE);
+        setViewLayerType(exitingColumn, View.LAYER_TYPE_NONE);
+        setViewLayerType(primaryLineView, View.LAYER_TYPE_NONE);
+        setViewLayerType(secondaryLineView, View.LAYER_TYPE_NONE);
+        setViewLayerType(exitingPrimaryView, View.LAYER_TYPE_NONE);
+        setViewLayerType(exitingSecondaryView, View.LAYER_TYPE_NONE);
+    }
+
     private void resetLineVisualState() {
-        setTransitionHardwareLayers(false);
+        clearAllHardwareLayers();
+        if (pillContainer != null) {
+            pillContainer.setAlpha(1f);
+        }
+        if (linesColumn != null) {
+            linesColumn.setTranslationY(0f);
+            linesColumn.setAlpha(1f);
+        }
         if (primaryLineView != null) {
             primaryLineView.setTranslationY(0f);
             primaryLineView.setScaleX(1f);
@@ -730,12 +877,22 @@ public final class OverlayController {
             secondaryLineView.setTranslationY(0f);
             secondaryLineView.setAlpha(SECONDARY_REST_ALPHA);
         }
+        if (exitingColumn != null) {
+            exitingColumn.setTranslationY(0f);
+            exitingColumn.setAlpha(0f);
+            exitingColumn.setVisibility(View.GONE);
+        }
         if (exitingPrimaryView != null) {
             exitingPrimaryView.setTranslationY(0f);
             exitingPrimaryView.setScaleX(1f);
             exitingPrimaryView.setScaleY(1f);
-            exitingPrimaryView.setAlpha(0f);
-            exitingPrimaryView.setVisibility(View.GONE);
+            exitingPrimaryView.setAlpha(1f);
+            exitingPrimaryView.setVisibility(View.VISIBLE);
+        }
+        if (exitingSecondaryView != null) {
+            exitingSecondaryView.setTranslationY(0f);
+            exitingSecondaryView.setAlpha(SECONDARY_REST_ALPHA);
+            exitingSecondaryView.setVisibility(View.GONE);
         }
     }
 
@@ -747,7 +904,7 @@ public final class OverlayController {
     private void applyPromotedLineTransition(final String exitingPrimaryText) {
         if (overlayRoot == null || pillContainer == null || linesColumn == null
                 || primaryLineView == null || secondaryLineView == null
-                || exitingPrimaryView == null || attachedContext == null) {
+                || exitingColumn == null || exitingPrimaryView == null || attachedContext == null) {
             cancelActiveTransition();
             applyCurrentTextToViews();
             return;
@@ -779,12 +936,19 @@ public final class OverlayController {
             secondaryLineView.setVisibility(View.GONE);
         }
 
-        if (exitingPrimaryText != null && !exitingPrimaryText.isEmpty()) {
+        if (exitingSecondaryView != null) {
+            exitingSecondaryView.setVisibility(View.GONE);
+        }
+        final boolean hasExitingPrimary = exitingPrimaryText != null && !exitingPrimaryText.isEmpty();
+        if (hasExitingPrimary) {
             exitingPrimaryView.setText(exitingPrimaryText);
             exitingPrimaryView.setAlpha(1f);
             exitingPrimaryView.setVisibility(View.VISIBLE);
+            exitingColumn.setTranslationY(0f);
+            exitingColumn.setAlpha(1f);
+            exitingColumn.setVisibility(View.VISIBLE);
         } else {
-            exitingPrimaryView.setVisibility(View.GONE);
+            exitingColumn.setVisibility(View.GONE);
         }
 
         overlayRoot.setVisibility(View.VISIBLE);
@@ -794,6 +958,8 @@ public final class OverlayController {
             resetLineVisualState();
             return;
         }
+
+        scheduleTransitionWatchdog(gen, PROMOTE_DURATION_MS + TRANSITION_WATCHDOG_EXTRA_MS, false);
 
         pendingPreDraw = new ViewTreeObserver.OnPreDrawListener() {
             @Override
@@ -806,7 +972,8 @@ public final class OverlayController {
                 }
                 pendingPreDraw = null;
                 if (gen != transitionGeneration || primaryLineView == null || secondaryLineView == null
-                        || exitingPrimaryView == null || linesColumn == null || attachedContext == null) {
+                        || exitingColumn == null || exitingPrimaryView == null
+                        || linesColumn == null || attachedContext == null) {
                     return true;
                 }
 
@@ -819,8 +986,8 @@ public final class OverlayController {
                         : (fallbackLineH * 0.92f);
                 final float startDy = Math.max(-fallbackLineH * 1.5f, Math.min(rawStartDy, fallbackLineH * 2.5f));
 
-                float newExitingScreenY = newPillTop + exitingPrimaryView.getTop()
-                        + exitingPrimaryView.getHeight() * 0.5f;
+                float newExitingScreenY = newPillTop + exitingColumn.getTop()
+                        + exitingPrimaryView.getTop() + exitingPrimaryView.getHeight() * 0.5f;
                 final float exitStartY = oldPrimaryScreenY > 0f
                         ? (oldPrimaryScreenY - newExitingScreenY)
                         : 0f;
@@ -834,7 +1001,7 @@ public final class OverlayController {
                 exitingPrimaryView.setPivotY(exitingPrimaryView.getHeight() * 0.5f);
 
                 // Cache views into GPU hardware textures for zero CPU redraws during animation
-                setTransitionHardwareLayers(true);
+                setPromoteHardwareLayers(true);
 
                 // Apply frame-0 state matching pre-transition screen positions (zero flash / jump)
                 primaryLineView.setTranslationY(startDy);
@@ -842,7 +1009,8 @@ public final class OverlayController {
                 primaryLineView.setScaleY(startScale);
                 primaryLineView.setAlpha(SECONDARY_REST_ALPHA);
 
-                if (exitingPrimaryView.getVisibility() == View.VISIBLE) {
+                if (hasExitingPrimary) {
+                    exitingColumn.setAlpha(1f);
                     exitingPrimaryView.setTranslationY(exitStartY);
                     exitingPrimaryView.setScaleX(1f);
                     exitingPrimaryView.setScaleY(1f);
@@ -868,7 +1036,7 @@ public final class OverlayController {
                         float linearT = animation.getAnimatedFraction();
 
                         // 1. Old primary line glides up & dissolves cleanly
-                        if (exitingPrimaryView.getVisibility() == View.VISIBLE) {
+                        if (hasExitingPrimary) {
                             float exitFade = Math.min(1f, linearT / 0.58f);
                             float exitAlpha = 1f - exitFade * exitFade;
                             exitingPrimaryView.setTranslationY(lerp(exitStartY, exitEndY, p));
@@ -899,6 +1067,7 @@ public final class OverlayController {
                     public void onAnimationEnd(Animator animation) {
                         if (gen != transitionGeneration) return;
                         activeTransition = null;
+                        clearTransitionWatchdog();
                         resetLineVisualState();
                     }
                 });
@@ -908,6 +1077,253 @@ public final class OverlayController {
             }
         };
         vto.addOnPreDrawListener(pendingPreDraw);
+    }
+
+    /**
+     * Smooth GPU cross-fade for all non-promotion lyric changes (bilingual lyrics,
+     * single-line mode, track changes, seek jumps, lyric source switches).
+     */
+    private void applyCrossFadeTransition(
+            final String prevPrimary, final String prevSecondary, final boolean prevSecondaryVisible) {
+        if (overlayRoot == null || pillContainer == null || linesColumn == null
+                || primaryLineView == null || secondaryLineView == null
+                || exitingColumn == null || exitingPrimaryView == null || exitingSecondaryView == null) {
+            cancelActiveTransition();
+            applyCurrentTextToViews();
+            return;
+        }
+
+        cancelActiveTransition();
+        final int gen = transitionGeneration;
+
+        final int oldColTopScreen = pillContainer.getTop() + linesColumn.getTop();
+        final boolean clippedPill = LyricPrefs.getBgAlphaPct(appContext) > 0;
+
+        // Populate incoming lyric lines
+        primaryLineView.setText(lastPrimaryText);
+        boolean twoLines = LyricPrefs.isTwoLines(appContext);
+        if (twoLines && !lastSecondaryText.isEmpty()) {
+            secondaryLineView.setText(lastSecondaryText);
+            secondaryLineView.setVisibility(View.VISIBLE);
+        } else {
+            secondaryLineView.setVisibility(View.GONE);
+        }
+
+        // Populate outgoing ghost column (1 or 2 lines)
+        final boolean hasExiting = prevPrimary != null && !prevPrimary.isEmpty();
+        if (hasExiting) {
+            exitingPrimaryView.setText(prevPrimary);
+            exitingPrimaryView.setAlpha(1f);
+            exitingPrimaryView.setVisibility(View.VISIBLE);
+            if (prevSecondaryVisible && prevSecondary != null && !prevSecondary.isEmpty()) {
+                exitingSecondaryView.setText(prevSecondary);
+                exitingSecondaryView.setAlpha(SECONDARY_REST_ALPHA);
+                exitingSecondaryView.setVisibility(View.VISIBLE);
+            } else {
+                exitingSecondaryView.setVisibility(View.GONE);
+            }
+            exitingColumn.setTranslationY(0f);
+            exitingColumn.setAlpha(1f);
+            exitingColumn.setVisibility(View.VISIBLE);
+        } else {
+            exitingColumn.setVisibility(View.GONE);
+        }
+
+        overlayRoot.setVisibility(View.VISIBLE);
+
+        final ViewTreeObserver vto = pillContainer.getViewTreeObserver();
+        if (vto == null || !vto.isAlive()) {
+            resetLineVisualState();
+            return;
+        }
+
+        scheduleTransitionWatchdog(gen, CROSSFADE_DURATION_MS + TRANSITION_WATCHDOG_EXTRA_MS, false);
+
+        pendingPreDraw = new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (pillContainer != null) {
+                    ViewTreeObserver curVto = pillContainer.getViewTreeObserver();
+                    if (curVto != null && curVto.isAlive()) {
+                        curVto.removeOnPreDrawListener(this);
+                    }
+                }
+                pendingPreDraw = null;
+                if (gen != transitionGeneration || linesColumn == null || exitingColumn == null
+                        || pillContainer == null) {
+                    return true;
+                }
+
+                if (hasExiting) {
+                    int newExitTopScreen = pillContainer.getTop() + exitingColumn.getTop();
+                    float exitStartY;
+                    if (clippedPill) {
+                        // Inside a rounded background pill, center the outgoing block so it never jumps outside clip bounds.
+                        exitStartY = (linesColumn.getHeight() - exitingColumn.getHeight()) * 0.5f;
+                    } else {
+                        // Lock outgoing lines to their exact pre-transition screen coordinates (zero vertical jump).
+                        exitStartY = oldColTopScreen - newExitTopScreen;
+                    }
+                    exitingColumn.setTranslationY(exitStartY);
+                    exitingColumn.setAlpha(1f);
+                }
+
+                setCrossFadeHardwareLayers(true);
+                linesColumn.setAlpha(0f);
+
+                ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
+                anim.setDuration(CROSSFADE_DURATION_MS);
+                anim.setInterpolator(CROSSFADE_INTERPOLATOR);
+                anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        if (gen != transitionGeneration || linesColumn == null || exitingColumn == null) {
+                            return;
+                        }
+                        float p = (Float) animation.getAnimatedValue();
+                        linesColumn.setAlpha(p);
+                        if (hasExiting) {
+                            exitingColumn.setAlpha(1f - p);
+                        }
+                    }
+                });
+                anim.addListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (gen != transitionGeneration) return;
+                        activeTransition = null;
+                        clearTransitionWatchdog();
+                        resetLineVisualState();
+                    }
+                });
+                activeTransition = anim;
+                anim.start();
+                return true;
+            }
+        };
+        vto.addOnPreDrawListener(pendingPreDraw);
+    }
+
+    /**
+     * Smooth GPU fade-in when lyrics first appear or resume after pause hide.
+     */
+    private void applyVisibilityFadeIn(final float startAlpha) {
+        if (overlayRoot == null || pillContainer == null || primaryLineView == null || secondaryLineView == null) {
+            cancelActiveTransition();
+            applyCurrentTextToViews();
+            return;
+        }
+
+        cancelActiveTransition();
+        final int gen = transitionGeneration;
+
+        primaryLineView.setText(lastPrimaryText);
+        boolean twoLines = LyricPrefs.isTwoLines(appContext);
+        if (twoLines && !lastSecondaryText.isEmpty()) {
+            secondaryLineView.setText(lastSecondaryText);
+            secondaryLineView.setVisibility(View.VISIBLE);
+        } else {
+            secondaryLineView.setVisibility(View.GONE);
+        }
+
+        final float fromAlpha = Math.max(0f, Math.min(0.95f, startAlpha));
+        setPillHardwareLayer(true);
+        pillContainer.setAlpha(fromAlpha);
+        overlayRoot.setVisibility(View.VISIBLE);
+
+        final ViewTreeObserver vto = pillContainer.getViewTreeObserver();
+        if (vto == null || !vto.isAlive()) {
+            resetLineVisualState();
+            return;
+        }
+
+        scheduleTransitionWatchdog(gen, FADE_IN_DURATION_MS + TRANSITION_WATCHDOG_EXTRA_MS, false);
+
+        pendingPreDraw = new ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                if (pillContainer != null) {
+                    ViewTreeObserver curVto = pillContainer.getViewTreeObserver();
+                    if (curVto != null && curVto.isAlive()) {
+                        curVto.removeOnPreDrawListener(this);
+                    }
+                }
+                pendingPreDraw = null;
+                if (gen != transitionGeneration || pillContainer == null) {
+                    return true;
+                }
+
+                ValueAnimator anim = ValueAnimator.ofFloat(fromAlpha, 1f);
+                anim.setDuration(FADE_IN_DURATION_MS);
+                anim.setInterpolator(CROSSFADE_INTERPOLATOR);
+                anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                    @Override
+                    public void onAnimationUpdate(ValueAnimator animation) {
+                        if (gen != transitionGeneration || pillContainer == null) return;
+                        pillContainer.setAlpha((Float) animation.getAnimatedValue());
+                    }
+                });
+                anim.addListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        if (gen != transitionGeneration) return;
+                        activeTransition = null;
+                        clearTransitionWatchdog();
+                        resetLineVisualState();
+                    }
+                });
+                activeTransition = anim;
+                anim.start();
+                return true;
+            }
+        };
+        vto.addOnPreDrawListener(pendingPreDraw);
+        pillContainer.invalidate();
+    }
+
+    /**
+     * Smooth GPU fade-out when playback pauses/stops or enters an instrumental break.
+     */
+    private void applyVisibilityFadeOut() {
+        if (overlayRoot == null || pillContainer == null) {
+            cancelActiveTransition();
+            applyCurrentTextToViews();
+            return;
+        }
+
+        cancelActiveTransition();
+        final int gen = transitionGeneration;
+        fadingOut = true;
+
+        final float fromAlpha = Math.max(0.05f, Math.min(1f, pillContainer.getAlpha()));
+        setPillHardwareLayer(true);
+        scheduleTransitionWatchdog(gen, FADE_OUT_DURATION_MS + TRANSITION_WATCHDOG_EXTRA_MS, true);
+
+        ValueAnimator anim = ValueAnimator.ofFloat(fromAlpha, 0f);
+        anim.setDuration(FADE_OUT_DURATION_MS);
+        anim.setInterpolator(CROSSFADE_INTERPOLATOR);
+        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                if (gen != transitionGeneration || pillContainer == null) return;
+                pillContainer.setAlpha((Float) animation.getAnimatedValue());
+            }
+        });
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (gen != transitionGeneration) return;
+                activeTransition = null;
+                fadingOut = false;
+                clearTransitionWatchdog();
+                resetLineVisualState();
+                if (!isShowingContent && overlayRoot != null) {
+                    overlayRoot.setVisibility(View.GONE);
+                }
+            }
+        });
+        activeTransition = anim;
+        anim.start();
     }
 
     private static float lerp(float a, float b, float t) {
@@ -961,7 +1377,9 @@ public final class OverlayController {
                 linesColumn = null;
                 primaryLineView = null;
                 secondaryLineView = null;
+                exitingColumn = null;
                 exitingPrimaryView = null;
+                exitingSecondaryView = null;
                 attachedWm = null;
                 attachedContext = null;
                 attachedDisplay = null;
