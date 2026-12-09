@@ -1,0 +1,18 @@
+src/com/carlauncher/LyricPrefs.java
+  h_fd849a306d5d93 28,41-46,113-127
+src/com/carlauncher/OverlayController.java
+  h_fd849a306d5d93 21,46-47,76,576-590,605-645,723-724,732-733,736,751-752,760-761,764,814,816-817,820-821,825-826,829-830,847,850,854,858,862,1002-1003,1142-1143,1147-1148,1159-1160,1165-1166,1200,1282,1321,1326,1333,1376,1387,1391,1492,1611,1656,1718-1722
+src/com/carlauncher/SettingsSheet.java
+  h_fd849a306d5d93 60,287-290,522-584
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "be16b358768cd78192a83afea4020d8f0eb29245",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
