@@ -1,0 +1,18 @@
+src/com/carlauncher/MainActivity.java
+  h_fd849a306d5d93 1202-1207
+src/com/carlauncher/OverlayController.java
+  h_fd849a306d5d93 7,15,19,33,35,70,99,171,275-294,385,438-440,446,451-454,457,459,462,464,468-469,471,473,476,478,481-508,599,615-722,1063-1064,1167-1168,1869-1888,1907-1912,1960,1966-1969,1975,1978,1980,1999-2017
+src/com/carlauncher/SettingsSheet.java
+  h_fd849a306d5d93 4-5,771-772,774-788
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "3c367d717f5651bddca1f112f12daa1c76db21fa",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
