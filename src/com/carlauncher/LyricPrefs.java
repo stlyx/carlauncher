@@ -79,7 +79,7 @@ public final class LyricPrefs {
     }
 
     public static void setYOffsetDp(Context ctx, int dp) {
-        int clamped = Math.max(0, Math.min(360, dp));
+        int clamped = Math.max(0, Math.min(500, dp));
         sp(ctx).edit().putInt(KEY_Y_OFFSET_DP, clamped).apply();
     }
 
@@ -88,7 +88,7 @@ public final class LyricPrefs {
     }
 
     public static void setXOffsetDp(Context ctx, int dp) {
-        int clamped = Math.max(-520, Math.min(520, dp));
+        int clamped = Math.max(-800, Math.min(800, dp));
         sp(ctx).edit().putInt(KEY_X_OFFSET_DP, clamped).apply();
     }
 
