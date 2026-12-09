@@ -57,6 +57,7 @@ final class SettingsSheet {
     private UiKit.M3SegmentedControl launchModeSeg;
 
     private TextView fontValueView;
+    private TextView widthValueView;
     private TextView posSubtitleView;
     private TextView offsetValueView;
     private TextView diagTextView;
@@ -282,6 +283,10 @@ final class SettingsSheet {
         }
         if (fontValueView != null) {
             fontValueView.setText(LyricPrefs.getFontSizeSp(ctx) + "sp");
+        }
+        if (widthValueView != null) {
+            int wSp = LyricPrefs.getMaxWidthSp(ctx);
+            widthValueView.setText(wSp <= 0 ? "自动" : (wSp + "sp"));
         }
         if (posSubtitleView != null) {
             int x = LyricPrefs.getXOffsetDp(ctx);
@@ -512,6 +517,69 @@ final class SettingsSheet {
         fontCtrl.addView(fontValueView, new LinearLayout.LayoutParams(dp(56), dp(26)));
         fontCtrl.addView(fPlus, new LinearLayout.LayoutParams(dp(32), dp(26)));
         card.addView(makeSettingRow("歌词字号", "点击数值切换预设档位", fontCtrl));
+        card.addView(UiKit.makeHairlineDivider(ctx));
+
+        // 1b. Max lyric width limit stepper (in sp)
+        LinearLayout widthCtrl = new LinearLayout(ctx);
+        widthCtrl.setOrientation(LinearLayout.HORIZONTAL);
+        widthCtrl.setGravity(Gravity.CENTER_VERTICAL);
+        widthCtrl.setBackground(UiKit.tonalBg(ctx, UiKit.SURFACE_CONTAINER_HIGH, 14));
+        widthCtrl.setPadding(dp(3), dp(3), dp(3), dp(3));
+
+        TextView wMinus = UiKit.makeTonalButton(ctx, "−", Color.TRANSPARENT, UiKit.ON_SURFACE, 15, 10, 11,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int cur = LyricPrefs.getMaxWidthSp(ctx);
+                        int next = cur <= 0
+                                ? LyricPrefs.MAX_MAX_WIDTH_SP
+                                : Math.max(LyricPrefs.MIN_MAX_WIDTH_SP, cur - LyricPrefs.WIDTH_STEP_SP);
+                        LyricPrefs.setMaxWidthSp(ctx, next);
+                        host.onLyricsSettingsChanged();
+                        refreshState();
+                    }
+                });
+        widthValueView = UiKit.makeTonalButton(ctx, "600sp", UiKit.PRIMARY_CONTAINER, UiKit.ON_PRIMARY_CONTAINER, 12, 8, 11,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int cur = LyricPrefs.getMaxWidthSp(ctx);
+                        int[] presets = new int[]{280, 400, 520, 600, 720, 840, 0};
+                        int next = presets[0];
+                        if (cur > 0) {
+                            next = 0;
+                            for (int p : presets) {
+                                if (p > cur) {
+                                    next = p;
+                                    break;
+                                }
+                            }
+                        }
+                        LyricPrefs.setMaxWidthSp(ctx, next);
+                        host.onLyricsSettingsChanged();
+                        refreshState();
+                    }
+                });
+        TextView wPlus = UiKit.makeTonalButton(ctx, "+", Color.TRANSPARENT, UiKit.ON_SURFACE, 15, 10, 11,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int cur = LyricPrefs.getMaxWidthSp(ctx);
+                        int next;
+                        if (cur <= 0 || cur >= LyricPrefs.MAX_MAX_WIDTH_SP) {
+                            next = LyricPrefs.MAX_WIDTH_AUTO;
+                        } else {
+                            next = Math.min(LyricPrefs.MAX_MAX_WIDTH_SP, cur + LyricPrefs.WIDTH_STEP_SP);
+                        }
+                        LyricPrefs.setMaxWidthSp(ctx, next);
+                        host.onLyricsSettingsChanged();
+                        refreshState();
+                    }
+                });
+        widthCtrl.addView(wMinus, new LinearLayout.LayoutParams(dp(32), dp(26)));
+        widthCtrl.addView(widthValueView, new LinearLayout.LayoutParams(dp(64), dp(26)));
+        widthCtrl.addView(wPlus, new LinearLayout.LayoutParams(dp(32), dp(26)));
+        card.addView(makeSettingRow("歌词宽度", "超宽换行 · 点击切换档位", widthCtrl));
         card.addView(UiKit.makeHairlineDivider(ctx));
 
         // 2. Position fine-tuning

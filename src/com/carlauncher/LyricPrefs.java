@@ -25,6 +25,7 @@ public final class LyricPrefs {
     private static final String KEY_X_OFFSET_DP = "overlay_x_offset_dp";
     private static final String KEY_TWO_LINES = "overlay_two_lines";
     private static final String KEY_FONT_SP = "overlay_font_sp";
+    private static final String KEY_MAX_WIDTH_SP = "overlay_max_width_sp";
     private static final String KEY_OFFSET_MS = "lyrics_offset_ms";
     private static final String KEY_ALPHA_PCT = "overlay_alpha_pct";
     private static final String KEY_SOURCE_PREF = "lyrics_source_pref";
@@ -36,6 +37,12 @@ public final class LyricPrefs {
     public static final int MIN_FONT_SP = 14;
     public static final int MAX_FONT_SP = 48;
     public static final int DEFAULT_FONT_SP = 26;
+
+    public static final int MAX_WIDTH_AUTO = 0;
+    public static final int MIN_MAX_WIDTH_SP = 160;
+    public static final int MAX_MAX_WIDTH_SP = 960;
+    public static final int DEFAULT_MAX_WIDTH_SP = 600;
+    public static final int WIDTH_STEP_SP = 20;
 
     private LyricPrefs() {}
 
@@ -101,6 +108,21 @@ public final class LyricPrefs {
     public static void setFontSizeSp(Context ctx, int spVal) {
         int clamped = Math.max(MIN_FONT_SP, Math.min(MAX_FONT_SP, spVal));
         sp(ctx).edit().putInt(KEY_FONT_SP, clamped).apply();
+    }
+
+    public static int getMaxWidthSp(Context ctx) {
+        int raw = sp(ctx).getInt(KEY_MAX_WIDTH_SP, DEFAULT_MAX_WIDTH_SP);
+        if (raw <= 0) {
+            return MAX_WIDTH_AUTO;
+        }
+        return Math.max(MIN_MAX_WIDTH_SP, Math.min(MAX_MAX_WIDTH_SP, raw));
+    }
+
+    public static void setMaxWidthSp(Context ctx, int spVal) {
+        int safe = spVal <= 0
+                ? MAX_WIDTH_AUTO
+                : Math.max(MIN_MAX_WIDTH_SP, Math.min(MAX_MAX_WIDTH_SP, spVal));
+        sp(ctx).edit().putInt(KEY_MAX_WIDTH_SP, safe).apply();
     }
 
     public static int getOffsetMs(Context ctx) {
