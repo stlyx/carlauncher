@@ -1,0 +1,14 @@
+.github/workflows/release.yml
+  h_fd849a306d5d93 32,109-131,133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "025e0f9b2e0c50d9dfd89a152e5b56d274a161b6",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
