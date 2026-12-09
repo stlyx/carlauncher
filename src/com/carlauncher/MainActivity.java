@@ -1192,12 +1192,13 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
      */
     private void handleMergedDisplayAction(boolean forceMount) {
         OverlayController oc = lyricsEngine.getOverlayController();
-        if (!oc.hasOverlayPermission()) {
+        Display d = getDisplay();
+        boolean onCarDisplay = d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY;
+        if (!onCarDisplay && !oc.hasOverlayPermission()) {
             Toast.makeText(this, "请先开启悬浮窗权限", Toast.LENGTH_SHORT).show();
             return;
         }
-        Display d = getDisplay();
-        if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY) {
+        if (onCarDisplay) {
             oc.setPhonePreviewMode(false, this);
             oc.setCarDisplay(d, this);
             backOverlay.setPhonePreviewMode(false, this);

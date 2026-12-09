@@ -34,6 +34,8 @@ import java.util.Set;
 public final class BackOverlayController {
 
     private static final String TAG = "CarBackOverlay";
+    private static final int TYPE_PRESENTATION_WINDOW = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 37;
+    private static final long A11Y_UPGRADE_RETRY_DELAY_MS = 650L;
     private static final long LONG_PRESS_MS = 520L;
     private static final long IDLE_DIM_DELAY_MS = 3000L;
     private static final float IDLE_ALPHA = 0.68f;
@@ -94,6 +96,10 @@ public final class BackOverlayController {
 
     private int requestedDisplayId = Display.INVALID_DISPLAY;
     private int actualAttachedDisplayId = Display.INVALID_DISPLAY;
+    private int attachedWindowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    private int a11yFailedDisplayId = Display.INVALID_DISPLAY;
+    private int a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+    private Runnable a11yUpgradeRetryRunnable;
     private String attachMethod = "未挂载";
     private String lastError = "";
     private volatile boolean suppressSyntheticTouch = false;
@@ -121,6 +127,13 @@ public final class BackOverlayController {
 
         @Override
         public void onDisplayRemoved(int displayId) {
+            if (displayId == a11yFailedDisplayId) {
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+            }
+            if (displayId == a11yRetryScheduledDisplayId) {
+                a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+                cancelA11yUpgradeRetry();
+            }
             if (displayId == carDisplayId) {
                 carDisplay = null;
                 carDisplayId = Display.INVALID_DISPLAY;
@@ -323,7 +336,46 @@ public final class BackOverlayController {
     }
 
     public void onAccessibilityStateChanged() {
-        notifyStateChanged();
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+                a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+                cancelA11yUpgradeRetry();
+                syncAttachment(null);
+            }
+        });
+    }
+
+    private void cancelA11yUpgradeRetry() {
+        if (a11yUpgradeRetryRunnable != null) {
+            mainHandler.removeCallbacks(a11yUpgradeRetryRunnable);
+            a11yUpgradeRetryRunnable = null;
+        }
+    }
+
+    private void scheduleA11yUpgradeRetry(final int displayId) {
+        if (displayId <= Display.DEFAULT_DISPLAY || a11yRetryScheduledDisplayId == displayId) {
+            return;
+        }
+        a11yRetryScheduledDisplayId = displayId;
+        cancelA11yUpgradeRetry();
+        a11yUpgradeRetryRunnable = new Runnable() {
+            @Override
+            public void run() {
+                a11yUpgradeRetryRunnable = null;
+                if (phonePreviewMode || LyricPrefs.getBackButtonMode(appContext) == LyricPrefs.BACK_MODE_OFF) return;
+                if (carDisplay == null || carDisplayId != displayId) return;
+                if (CarBackAccessibilityService.getInstance() == null) return;
+                if (isAttached() && attachedWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+                    return;
+                }
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+                attachToDisplay(carDisplay, null);
+                refreshVisibility();
+            }
+        };
+        mainHandler.postDelayed(a11yUpgradeRetryRunnable, A11Y_UPGRADE_RETRY_DELAY_MS);
     }
 
     private void syncAttachment(Activity optionalActivity) {
@@ -365,17 +417,27 @@ public final class BackOverlayController {
 
     private void attachToDisplay(Display targetDisplay, Activity optionalActivity) {
         if (targetDisplay == null) return;
-        if (!hasOverlayPermission()) {
-            lastError = "未授予悬浮窗权限";
-            attachMethod = "等待权限";
-            notifyStateChanged();
+
+        int targetId = targetDisplay.getDisplayId();
+        boolean isSecondary = (targetId != Display.DEFAULT_DISPLAY);
+        CarBackAccessibilityService a11y = isSecondary ? CarBackAccessibilityService.getInstance() : null;
+        boolean wantA11yUpgrade = isSecondary
+                && a11y != null
+                && attachedWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                && a11yFailedDisplayId != targetId;
+        boolean lostA11y = attachedWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                && CarBackAccessibilityService.getInstance() == null;
+
+        if (isAttached() && requestedDisplayId == targetId && !wantA11yUpgrade && !lostA11y) {
+            applyPositionAndUpdate();
+            refreshVisibility();
             return;
         }
 
-        int targetId = targetDisplay.getDisplayId();
-        if (isAttached() && requestedDisplayId == targetId) {
-            applyPositionAndUpdate();
-            refreshVisibility();
+        if (!isSecondary && !hasOverlayPermission()) {
+            lastError = "未授予悬浮窗权限";
+            attachMethod = "等待权限";
+            notifyStateChanged();
             return;
         }
 
@@ -385,12 +447,101 @@ public final class BackOverlayController {
         requestedDisplayId = targetId;
         actualAttachedDisplayId = Display.INVALID_DISPLAY;
 
+        // Tier 1 (Car display + Accessibility): TYPE_ACCESSIBILITY_OVERLAY (lockscreen-immune)
+        if (isSecondary && a11y != null && a11yFailedDisplayId != targetId) {
+            boolean a11yOk = false;
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    Context winCtx = a11y.createWindowContext(
+                            targetDisplay, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
+                    WindowManager wm = winCtx.getSystemService(WindowManager.class);
+                    if (wm != null && addOverlayView(
+                            winCtx, wm, targetDisplay,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, "A11yOverlay")) {
+                        a11yOk = true;
+                    }
+                } catch (Throwable t) {
+                    lastError = "A1:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    Log.w(TAG, "Tier 1a (A11y WindowContext) failed on display #" + targetId, t);
+                }
+            }
+            if (!a11yOk) {
+                try {
+                    Context dispCtx = a11y.createDisplayContext(targetDisplay);
+                    WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
+                    if (wm != null && addOverlayView(
+                            dispCtx, wm, targetDisplay,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, "A11yOverlay")) {
+                        a11yOk = true;
+                    }
+                } catch (Throwable t) {
+                    lastError = "A2:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    Log.w(TAG, "Tier 1b (A11y DisplayContext) failed on display #" + targetId, t);
+                }
+            }
+            if (a11yOk) {
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+                a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+                return;
+            }
+            a11yFailedDisplayId = targetId;
+            scheduleA11yUpgradeRetry(targetId);
+        }
+
+        // Tier 2 (Car display): TYPE_PRESENTATION / TYPE_PRIVATE_PRESENTATION (lockscreen-immune)
+        if (isSecondary) {
+            int dispFlags = targetDisplay.getFlags();
+            int presType = 0;
+            String presLabel = null;
+            if ((dispFlags & Display.FLAG_PRIVATE) != 0) {
+                presType = WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION;
+                presLabel = "PrivatePresentation";
+            } else if ((dispFlags & Display.FLAG_PRESENTATION) != 0) {
+                presType = TYPE_PRESENTATION_WINDOW;
+                presLabel = "Presentation";
+            }
+            if (presType != 0) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    try {
+                        Context winCtx = appContext.createWindowContext(targetDisplay, presType, null);
+                        WindowManager wm = winCtx.getSystemService(WindowManager.class);
+                        if (wm != null && addOverlayView(winCtx, wm, targetDisplay, presType, presLabel)) {
+                            return;
+                        }
+                    } catch (Throwable t) {
+                        lastError = "P1:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                        Log.w(TAG, "Tier 2a (" + presLabel + " WindowContext) failed on display #" + targetId, t);
+                    }
+                }
+                try {
+                    Context dispCtx = appContext.createDisplayContext(targetDisplay);
+                    WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
+                    if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, presType, presLabel)) {
+                        return;
+                    }
+                } catch (Throwable t) {
+                    lastError = "P2:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    Log.w(TAG, "Tier 2b (" + presLabel + " DisplayContext) failed on display #" + targetId, t);
+                }
+            }
+        }
+
+        // Tier 3: TYPE_APPLICATION_OVERLAY fallback
+        if (!hasOverlayPermission()) {
+            lastError = "未授予悬浮窗权限";
+            attachMethod = "等待权限";
+            notifyStateChanged();
+            return;
+        }
+
         if (Build.VERSION.SDK_INT >= 31) {
             try {
                 Context winCtx = appContext.createWindowContext(
                         targetDisplay, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
                 WindowManager wm = winCtx.getSystemService(WindowManager.class);
-                if (wm != null && addOverlayView(winCtx, wm, targetDisplay, "WindowContext(API31+)")) {
+                if (wm != null && addOverlayView(
+                        winCtx, wm, targetDisplay,
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "WindowContext(API31+)")) {
                     return;
                 }
             } catch (Throwable t) {
@@ -402,7 +553,9 @@ public final class BackOverlayController {
         try {
             Context dispCtx = appContext.createDisplayContext(targetDisplay);
             WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
-            if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, "DisplayContext")) {
+            if (wm != null && addOverlayView(
+                    dispCtx, wm, targetDisplay,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "DisplayContext")) {
                 return;
             }
         } catch (Throwable t) {
@@ -416,7 +569,9 @@ public final class BackOverlayController {
                 try {
                     WindowManager wm = optionalActivity.getWindowManager();
                     Context dispCtx = appContext.createDisplayContext(targetDisplay);
-                    if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, "ActivityWM")) {
+                    if (wm != null && addOverlayView(
+                            dispCtx, wm, targetDisplay,
+                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "ActivityWM")) {
                         return;
                     }
                 } catch (Throwable t) {
@@ -430,7 +585,9 @@ public final class BackOverlayController {
         notifyStateChanged();
     }
 
-    private boolean addOverlayView(Context ctx, WindowManager wm, final Display targetDisplay, final String method) {
+    private boolean addOverlayView(
+            Context ctx, WindowManager wm, final Display targetDisplay,
+            final int windowType, final String method) {
         int btnSize = dp(ctx, BUTTON_SIZE_DP);
         FrameLayout root = new FrameLayout(ctx);
         BackButtonView btn = new BackButtonView(ctx);
@@ -438,7 +595,7 @@ public final class BackOverlayController {
         root.addView(btn, new FrameLayout.LayoutParams(btnSize, btnSize));
         root.setVisibility(View.GONE);
 
-        WindowManager.LayoutParams lp = buildLayoutParams(ctx, targetDisplay, btnSize);
+        WindowManager.LayoutParams lp = buildLayoutParams(ctx, targetDisplay, btnSize, windowType);
         setupTouchHandling(btn, ctx);
 
         root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -446,7 +603,7 @@ public final class BackOverlayController {
             public void onViewAttachedToWindow(View v) {
                 Display d = v.getDisplay();
                 actualAttachedDisplayId = d != null ? d.getDisplayId() : Display.INVALID_DISPLAY;
-                Log.i(TAG, "Back overlay attached via " + method
+                Log.i(TAG, "Back overlay attached via " + method + " type=" + windowType
                         + " requested=#" + targetDisplay.getDisplayId()
                         + " actual=#" + actualAttachedDisplayId);
                 notifyStateChanged();
@@ -465,6 +622,7 @@ public final class BackOverlayController {
         this.attachedContext = ctx;
         this.attachedDisplay = targetDisplay;
         this.currentParams = lp;
+        this.attachedWindowType = windowType;
         this.attachMethod = method;
         this.lastError = "";
 
@@ -473,16 +631,21 @@ public final class BackOverlayController {
         return true;
     }
 
-    private WindowManager.LayoutParams buildLayoutParams(Context ctx, Display targetDisplay, int btnSize) {
+    @SuppressWarnings("deprecation")
+    private WindowManager.LayoutParams buildLayoutParams(
+            Context ctx, Display targetDisplay, int btnSize, int windowType) {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        if (targetDisplay != null && targetDisplay.getDisplayId() != Display.DEFAULT_DISPLAY) {
+            flags |= WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
+        }
 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 btnSize,
                 btnSize,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                windowType,
                 flags,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.LEFT | Gravity.TOP;
@@ -772,6 +935,7 @@ public final class BackOverlayController {
             @Override
             public void run() {
                 mainHandler.removeCallbacks(idleDimRunnable);
+                cancelA11yUpgradeRetry();
                 suppressSyntheticTouch = false;
                 if (overlayRoot != null && attachedWm != null) {
                     try {
@@ -786,6 +950,7 @@ public final class BackOverlayController {
                 currentParams = null;
                 requestedDisplayId = Display.INVALID_DISPLAY;
                 actualAttachedDisplayId = Display.INVALID_DISPLAY;
+                attachedWindowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
                 attachMethod = "未挂载";
                 notifyStateChanged();
             }
@@ -798,11 +963,11 @@ public final class BackOverlayController {
     }
 
     public String getDiagShort() {
+        boolean a11yConn = CarBackAccessibilityService.isConnected();
         int mode = LyricPrefs.getBackButtonMode(appContext);
         if (mode == LyricPrefs.BACK_MODE_OFF) {
-            return "返回键:关";
+            return a11yConn ? "返回键:关 · 无障碍:✓已连" : "返回键:关";
         }
-        boolean a11yConn = CarBackAccessibilityService.isConnected();
         boolean a11yEn = CarBackAccessibilityService.isEnabledInSettings(appContext);
         String a11yStr = a11yConn ? "无障碍:✓已连" : (a11yEn ? "无障碍:✓待连" : "无障碍:✗");
         return a11yStr;

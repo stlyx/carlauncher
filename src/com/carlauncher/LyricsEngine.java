@@ -181,6 +181,11 @@ public final class LyricsEngine {
         refreshSessionsIfAllowed();
     }
 
+    public void onAccessibilityStateChanged() {
+        overlayController.onAccessibilityStateChanged();
+        notifyUi();
+    }
+
     public void onSettingsChanged(Activity optionalActivity) {
         overlayController.applyLayoutSettings();
         overlayController.tryAttachBestDisplay(optionalActivity);

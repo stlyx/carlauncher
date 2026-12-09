@@ -37,6 +37,11 @@ import android.widget.TextView;
 public final class OverlayController {
 
     private static final String TAG = "CarLyrics";
+    // WindowManager.LayoutParams.TYPE_PRESENTATION (FIRST_SYSTEM_WINDOW + 37 = 2037, @hide in SDK).
+    // Non-system-alert window type for public presentation secondary displays; immune to
+    // AOSP's global mForceHideNonSystemOverlayWindow when the phone locks.
+    private static final int TYPE_PRESENTATION_WINDOW = WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW + 37;
+    private static final long A11Y_UPGRADE_RETRY_DELAY_MS = 650L;
     private static final int SECONDARY_TEXT_COLOR = Color.parseColor("#E6EFFA");
     private static final float SECONDARY_REST_ALPHA = 0.80f;
     private static final long PROMOTE_DURATION_MS = 420L;
@@ -76,6 +81,11 @@ public final class OverlayController {
 
     private int requestedDisplayId = Display.INVALID_DISPLAY;
     private int actualAttachedDisplayId = Display.INVALID_DISPLAY;
+    private int attachedWindowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    private int attachedDisplayFlags = 0;
+    private int a11yFailedDisplayId = Display.INVALID_DISPLAY;
+    private int a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+    private Runnable a11yUpgradeRetryRunnable;
     private String attachMethod = "未挂载";
     private String lastError = "";
     private boolean isShowingContent = false;
@@ -98,6 +108,13 @@ public final class OverlayController {
 
         @Override
         public void onDisplayRemoved(int displayId) {
+            if (displayId == a11yFailedDisplayId) {
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+            }
+            if (displayId == a11yRetryScheduledDisplayId) {
+                a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+                cancelA11yUpgradeRetry();
+            }
             if (displayId == carDisplayId) {
                 Log.i(TAG, "Car display removed: #" + displayId);
                 carDisplay = null;
@@ -143,6 +160,74 @@ public final class OverlayController {
 
     public boolean isAttached() {
         return overlayRoot != null && attachedWm != null;
+    }
+
+    public boolean isLockscreenProofAttached() {
+        return isAttached() && isLockscreenImmuneType(attachedWindowType);
+    }
+
+    private static boolean isLockscreenImmuneType(int type) {
+        return type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                || type == TYPE_PRESENTATION_WINDOW
+                || type == WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION;
+    }
+
+    public void onAccessibilityStateChanged() {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+                a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+                cancelA11yUpgradeRetry();
+                if (phonePreviewMode || !LyricPrefs.isEnabled(appContext)) {
+                    notifyDiag();
+                    return;
+                }
+                if (carDisplay != null) {
+                    boolean a11yReady = CarBackAccessibilityService.getInstance() != null;
+                    boolean needUpgrade = a11yReady
+                            && (!isAttached()
+                                    || attachedWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
+                    boolean lostA11y = !a11yReady
+                            && isAttached()
+                            && attachedWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+                    if (needUpgrade || lostA11y) {
+                        attachToDisplay(carDisplay, null);
+                    }
+                }
+                notifyDiag();
+            }
+        });
+    }
+
+    private void cancelA11yUpgradeRetry() {
+        if (a11yUpgradeRetryRunnable != null) {
+            mainHandler.removeCallbacks(a11yUpgradeRetryRunnable);
+            a11yUpgradeRetryRunnable = null;
+        }
+    }
+
+    private void scheduleA11yUpgradeRetry(final int displayId) {
+        if (displayId <= Display.DEFAULT_DISPLAY || a11yRetryScheduledDisplayId == displayId) {
+            return;
+        }
+        a11yRetryScheduledDisplayId = displayId;
+        cancelA11yUpgradeRetry();
+        a11yUpgradeRetryRunnable = new Runnable() {
+            @Override
+            public void run() {
+                a11yUpgradeRetryRunnable = null;
+                if (phonePreviewMode || !LyricPrefs.isEnabled(appContext)) return;
+                if (carDisplay == null || carDisplayId != displayId) return;
+                if (CarBackAccessibilityService.getInstance() == null) return;
+                if (isAttached() && attachedWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+                    return;
+                }
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+                attachToDisplay(carDisplay, null);
+            }
+        };
+        mainHandler.postDelayed(a11yUpgradeRetryRunnable, A11Y_UPGRADE_RETRY_DELAY_MS);
     }
 
     public boolean isPhonePreviewMode() {
@@ -191,7 +276,12 @@ public final class OverlayController {
                 carDisplayId = newId;
                 Log.i(TAG, "Captured car display #" + newId + " name=" + display.getName());
                 if (LyricPrefs.isEnabled(appContext) && !phonePreviewMode) {
-                    if (changed || !isAttached() || requestedDisplayId != newId) {
+                    boolean canUpgradeA11y = CarBackAccessibilityService.getInstance() != null
+                            && attachedWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                            && a11yFailedDisplayId != newId;
+                    boolean lostA11y = attachedWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                            && CarBackAccessibilityService.getInstance() == null;
+                    if (changed || !isAttached() || requestedDisplayId != newId || canUpgradeA11y || lostA11y) {
                         attachToDisplay(display, optionalActivity);
                     }
                 }
@@ -237,16 +327,26 @@ public final class OverlayController {
 
     private void attachToDisplay(Display targetDisplay, Activity optionalActivity) {
         if (targetDisplay == null) return;
-        if (!hasOverlayPermission()) {
-            lastError = "未授予悬浮窗权限";
-            attachMethod = "等待权限";
-            notifyDiag();
+
+        int targetId = targetDisplay.getDisplayId();
+        boolean isSecondary = (targetId != Display.DEFAULT_DISPLAY);
+        CarBackAccessibilityService a11y = isSecondary ? CarBackAccessibilityService.getInstance() : null;
+        boolean wantA11yUpgrade = isSecondary
+                && a11y != null
+                && attachedWindowType != WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                && a11yFailedDisplayId != targetId;
+        boolean lostA11y = attachedWindowType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                && CarBackAccessibilityService.getInstance() == null;
+
+        if (isAttached() && requestedDisplayId == targetId && !wantA11yUpgrade && !lostA11y) {
+            applyLayoutSettings();
             return;
         }
 
-        int targetId = targetDisplay.getDisplayId();
-        if (isAttached() && requestedDisplayId == targetId) {
-            applyLayoutSettings();
+        if (!isSecondary && !hasOverlayPermission()) {
+            lastError = "未授予悬浮窗权限";
+            attachMethod = "等待权限";
+            notifyDiag();
             return;
         }
 
@@ -255,6 +355,98 @@ public final class OverlayController {
         lastError = "";
         requestedDisplayId = targetId;
         actualAttachedDisplayId = Display.INVALID_DISPLAY;
+        attachedDisplayFlags = targetDisplay.getFlags();
+
+        // Tier 1 (Car display + Accessibility connected): TYPE_ACCESSIBILITY_OVERLAY (Layer 31).
+        // 100% immune to AOSP's global mForceHideNonSystemOverlayWindow when the phone locks,
+        // regardless of virtual display flags.
+        if (isSecondary && a11y != null && a11yFailedDisplayId != targetId) {
+            boolean a11yOk = false;
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    Context winCtx = a11y.createWindowContext(
+                            targetDisplay, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
+                    WindowManager wm = winCtx.getSystemService(WindowManager.class);
+                    if (wm != null && addOverlayView(
+                            winCtx, wm, targetDisplay,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, "A11yOverlay")) {
+                        a11yOk = true;
+                    }
+                } catch (Throwable t) {
+                    lastError = "A1:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    Log.w(TAG, "Tier 1a (A11y WindowContext) failed on display #" + targetId, t);
+                }
+            }
+            if (!a11yOk) {
+                try {
+                    Context dispCtx = a11y.createDisplayContext(targetDisplay);
+                    WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
+                    if (wm != null && addOverlayView(
+                            dispCtx, wm, targetDisplay,
+                            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, "A11yOverlay")) {
+                        a11yOk = true;
+                    }
+                } catch (Throwable t) {
+                    lastError = "A2:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    Log.w(TAG, "Tier 1b (A11y DisplayContext) failed on display #" + targetId, t);
+                }
+            }
+            if (a11yOk) {
+                a11yFailedDisplayId = Display.INVALID_DISPLAY;
+                a11yRetryScheduledDisplayId = Display.INVALID_DISPLAY;
+                return;
+            }
+            a11yFailedDisplayId = targetId;
+            // AMS may still be registering the display's overlay token right after onDisplayAdded.
+            scheduleA11yUpgradeRetry(targetId);
+        }
+
+        // Tier 2 (Car display, zero extra permissions): TYPE_PRESENTATION / TYPE_PRIVATE_PRESENTATION
+        // (Layer 3, above all normal app windows). Not a system-alert window type, so AOSP's
+        // global mForceHideNonSystemOverlayWindow will NOT hide it when the phone locks.
+        if (isSecondary) {
+            int presType = 0;
+            String presLabel = null;
+            if ((attachedDisplayFlags & Display.FLAG_PRIVATE) != 0) {
+                presType = WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION;
+                presLabel = "PrivatePresentation";
+            } else if ((attachedDisplayFlags & Display.FLAG_PRESENTATION) != 0) {
+                presType = TYPE_PRESENTATION_WINDOW;
+                presLabel = "Presentation";
+            }
+            if (presType != 0) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    try {
+                        Context winCtx = appContext.createWindowContext(targetDisplay, presType, null);
+                        WindowManager wm = winCtx.getSystemService(WindowManager.class);
+                        if (wm != null && addOverlayView(winCtx, wm, targetDisplay, presType, presLabel)) {
+                            return;
+                        }
+                    } catch (Throwable t) {
+                        lastError = "P1:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                        Log.w(TAG, "Tier 2a (" + presLabel + " WindowContext) failed on display #" + targetId, t);
+                    }
+                }
+                try {
+                    Context dispCtx = appContext.createDisplayContext(targetDisplay);
+                    WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
+                    if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, presType, presLabel)) {
+                        return;
+                    }
+                } catch (Throwable t) {
+                    lastError = "P2:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    Log.w(TAG, "Tier 2b (" + presLabel + " DisplayContext) failed on display #" + targetId, t);
+                }
+            }
+        }
+
+        // Tier 3 (Phone preview #0, or car display fallback): TYPE_APPLICATION_OVERLAY
+        if (!hasOverlayPermission()) {
+            lastError = "未授予悬浮窗权限";
+            attachMethod = "等待权限";
+            notifyDiag();
+            return;
+        }
 
         // Strategy 1: Official API 31+ createWindowContext(display, TYPE_APPLICATION_OVERLAY, null)
         if (Build.VERSION.SDK_INT >= 31) {
@@ -262,7 +454,9 @@ public final class OverlayController {
                 Context winCtx = appContext.createWindowContext(
                         targetDisplay, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
                 WindowManager wm = winCtx.getSystemService(WindowManager.class);
-                if (wm != null && addOverlayView(winCtx, wm, targetDisplay, "WindowContext(API31+)")) {
+                if (wm != null && addOverlayView(
+                        winCtx, wm, targetDisplay,
+                        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "WindowContext(API31+)")) {
                     return;
                 }
             } catch (Throwable t) {
@@ -275,7 +469,9 @@ public final class OverlayController {
         try {
             Context dispCtx = appContext.createDisplayContext(targetDisplay);
             WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
-            if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, "DisplayContext")) {
+            if (wm != null && addOverlayView(
+                    dispCtx, wm, targetDisplay,
+                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "DisplayContext")) {
                 return;
             }
         } catch (Throwable t) {
@@ -290,7 +486,9 @@ public final class OverlayController {
                 try {
                     WindowManager wm = optionalActivity.getWindowManager();
                     Context dispCtx = appContext.createDisplayContext(targetDisplay);
-                    if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, "ActivityWM")) {
+                    if (wm != null && addOverlayView(
+                            dispCtx, wm, targetDisplay,
+                            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "ActivityWM")) {
                         return;
                     }
                 } catch (Throwable t) {
@@ -304,18 +502,21 @@ public final class OverlayController {
         notifyDiag();
     }
 
-    private boolean addOverlayView(Context ctx, WindowManager wm, final Display targetDisplay, final String method) {
+    private boolean addOverlayView(
+            Context ctx, WindowManager wm, final Display targetDisplay,
+            final int windowType, final String method) {
         FrameLayout root = buildOverlayView(ctx, targetDisplay);
-        WindowManager.LayoutParams lp = buildLayoutParams(ctx, targetDisplay);
+        WindowManager.LayoutParams lp = buildLayoutParams(ctx, targetDisplay, windowType);
 
         root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override
             public void onViewAttachedToWindow(View v) {
                 Display attachedDisp = v.getDisplay();
                 actualAttachedDisplayId = attachedDisp != null ? attachedDisp.getDisplayId() : Display.INVALID_DISPLAY;
-                Log.i(TAG, "Overlay attached via " + method
+                Log.i(TAG, "Overlay attached via " + method + " type=" + windowType
                         + " requested=#" + targetDisplay.getDisplayId()
-                        + " actual=#" + actualAttachedDisplayId);
+                        + " actual=#" + actualAttachedDisplayId
+                        + " flags=0x" + Integer.toHexString(targetDisplay.getFlags()));
                 notifyDiag();
             }
 
@@ -331,6 +532,8 @@ public final class OverlayController {
         this.attachedContext = ctx;
         this.attachedDisplay = targetDisplay;
         this.currentParams = lp;
+        this.attachedWindowType = windowType;
+        this.attachedDisplayFlags = targetDisplay.getFlags();
         this.attachMethod = method;
         this.lastError = "";
 
@@ -600,11 +803,15 @@ public final class OverlayController {
         }
     }
 
-    private WindowManager.LayoutParams buildLayoutParams(Context ctx, Display targetDisplay) {
+    @SuppressWarnings("deprecation")
+    private WindowManager.LayoutParams buildLayoutParams(Context ctx, Display targetDisplay, int windowType) {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        if (targetDisplay != null && targetDisplay.getDisplayId() != Display.DEFAULT_DISPLAY) {
+            flags |= WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
+        }
 
         // Use fixed pixel bounds (with click-through transparent space) so lyric updates
         // NEVER trigger synchronous WindowManager.relayoutWindow() / BLAST surface resizes.
@@ -614,7 +821,7 @@ public final class OverlayController {
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 fixedW,
                 fixedH,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                windowType,
                 flags,
                 PixelFormat.TRANSLUCENT);
         lp.layoutInDisplayCutoutMode =
@@ -1367,6 +1574,7 @@ public final class OverlayController {
             @Override
             public void run() {
                 cancelActiveTransition();
+                cancelA11yUpgradeRetry();
                 if (overlayRoot != null && attachedWm != null) {
                     try {
                         attachedWm.removeViewImmediate(overlayRoot);
@@ -1386,6 +1594,8 @@ public final class OverlayController {
                 currentParams = null;
                 requestedDisplayId = Display.INVALID_DISPLAY;
                 actualAttachedDisplayId = Display.INVALID_DISPLAY;
+                attachedWindowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+                attachedDisplayFlags = 0;
                 attachMethod = "未挂载";
                 notifyDiag();
             }
@@ -1398,10 +1608,10 @@ public final class OverlayController {
     }
 
     public String getDiagSummary() {
-        if (!hasOverlayPermission()) {
-            return "未授悬浮窗权限";
-        }
         if (!isAttached()) {
+            if (!hasOverlayPermission()) {
+                return "未授悬浮窗权限";
+            }
             if (!lastError.isEmpty()) {
                 return "挂载失败: " + lastError;
             }
@@ -1411,13 +1621,24 @@ public final class OverlayController {
             return "待连接车机屏 (可在手机屏预览)";
         }
         String target = requestedDisplayId == Display.DEFAULT_DISPLAY ? "手机屏 #0" : ("车机屏 #" + requestedDisplayId);
+        String detail;
+        if (requestedDisplayId != Display.DEFAULT_DISPLAY) {
+            String flagsHex = "f=0x" + Integer.toHexString(attachedDisplayFlags);
+            if (isLockscreenImmuneType(attachedWindowType)) {
+                detail = attachMethod + "·锁屏保活 " + flagsHex;
+            } else {
+                detail = attachMethod + " " + flagsHex + " · 锁屏防隐需开无障碍";
+            }
+        } else {
+            detail = attachMethod;
+        }
         if (actualAttachedDisplayId == Display.INVALID_DISPLAY) {
-            return "已挂载 " + target + " [" + attachMethod + "]";
+            return "已挂载 " + target + " [" + detail + "]";
         }
         if (actualAttachedDisplayId == requestedDisplayId) {
-            return "已挂载 " + target + " ✓ [" + attachMethod + "]";
+            return "已挂载 " + target + " ✓ [" + detail + "]";
         }
-        return "请求 #" + requestedDisplayId + " 但系统重定向至 #" + actualAttachedDisplayId + " [" + attachMethod + "]";
+        return "请求 #" + requestedDisplayId + " 但系统重定向至 #" + actualAttachedDisplayId + " [" + detail + "]";
     }
 
     private void notifyDiag() {

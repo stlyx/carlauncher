@@ -150,7 +150,9 @@ public class CarBackAccessibilityService extends AccessibilityService {
                 }
             });
         }
-        BackOverlayController.getInstance(getApplicationContext()).onAccessibilityStateChanged();
+        Context appCtx = getApplicationContext();
+        BackOverlayController.getInstance(appCtx).onAccessibilityStateChanged();
+        LyricsEngine.getInstance(appCtx).onAccessibilityStateChanged();
     }
 
     private void scheduleForegroundScan() {
