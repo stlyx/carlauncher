@@ -30,6 +30,7 @@ jobs:
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
       - name: Validate release version
@@ -109,7 +110,11 @@ jobs:
           notes_file="$RUNNER_TEMP/release-notes.md"
           prev_tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
             | awk -v cur="$RELEASE_TAG" '$0 != cur && !found { print; found = 1 }')
-          tag_body=$(git tag -l --format='%(contents)' "$RELEASE_TAG" | sed -e 's/[[:space:]]*$//')
+          tag_type=$(git cat-file -t "refs/tags/$RELEASE_TAG" 2>/dev/null || echo "")
+          tag_body=""
+          if [[ "$tag_type" == "tag" ]]; then
+            tag_body=$(git tag -l --format='%(contents)' "$RELEASE_TAG" | sed -e 's/[[:space:]]*$//')
+          fi
 
           if [[ -n "$tag_body" && "$tag_body" != "Release $RELEASE_TAG" ]]; then
             printf '%s\n' "$tag_body" > "$notes_file"
