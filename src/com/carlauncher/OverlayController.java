@@ -4,6 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.Presentation;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -11,9 +12,11 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -27,7 +30,9 @@ import android.util.TypedValue;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
@@ -62,6 +67,7 @@ public final class OverlayController {
     private boolean phonePreviewMode = false;
 
     private WindowManager attachedWm;
+    private Presentation attachedPresentation;
     private OverlayRootLayout overlayRoot;
     private LyricStageLayout pillContainer;
     private LinearLayout linesColumn;
@@ -90,6 +96,7 @@ public final class OverlayController {
     private Runnable a11yUpgradeRetryRunnable;
     private String attachMethod = "未挂载";
     private String lastError = "";
+    private String presentationProbeError = "";
     private boolean isShowingContent = false;
 
     private String lastPrimaryText = "";
@@ -161,7 +168,7 @@ public final class OverlayController {
     }
 
     public boolean isAttached() {
-        return overlayRoot != null && attachedWm != null;
+        return overlayRoot != null && (attachedWm != null || attachedPresentation != null);
     }
 
     public boolean isLockscreenProofAttached() {
@@ -265,6 +272,26 @@ public final class OverlayController {
         });
     }
 
+    public void remountDisplay(final Display display, final Activity optionalActivity) {
+        if (display == null) return;
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                int targetId = display.getDisplayId();
+                if (targetId != Display.DEFAULT_DISPLAY) {
+                    phonePreviewMode = false;
+                    carDisplay = display;
+                    carDisplayId = targetId;
+                }
+                detach();
+                if (LyricPrefs.isEnabled(appContext) || phonePreviewMode) {
+                    attachToDisplay(display, optionalActivity);
+                }
+                notifyDiag();
+            }
+        });
+    }
+
     public void setCarDisplay(final Display display, final Activity optionalActivity) {
         if (display == null || display.getDisplayId() == Display.DEFAULT_DISPLAY) {
             return;
@@ -355,6 +382,7 @@ public final class OverlayController {
         detach();
 
         lastError = "";
+        presentationProbeError = "";
         requestedDisplayId = targetId;
         actualAttachedDisplayId = Display.INVALID_DISPLAY;
         attachedDisplayFlags = targetDisplay.getFlags();
@@ -407,38 +435,77 @@ public final class OverlayController {
         // (Layer 3, above all normal app windows). Not a system-alert window type, so AOSP's
         // global mForceHideNonSystemOverlayWindow will NOT hide it when the phone locks.
         if (isSecondary) {
+            Display presDisplay = findPresentationDisplay(targetDisplay);
+            boolean inPresCategory = (presDisplay != null);
+            Display effectivePresDisp = presDisplay != null ? presDisplay : targetDisplay;
             int presType = 0;
             String presLabel = null;
             if ((attachedDisplayFlags & Display.FLAG_PRIVATE) != 0) {
                 presType = WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION;
                 presLabel = "PrivatePresentation";
-            } else if ((attachedDisplayFlags & Display.FLAG_PRESENTATION) != 0) {
+            } else if ((attachedDisplayFlags & Display.FLAG_PRESENTATION) != 0 || inPresCategory) {
                 presType = TYPE_PRESENTATION_WINDOW;
                 presLabel = "Presentation";
             }
             if (presType != 0) {
+                StringBuilder probeErr = new StringBuilder();
+                probeErr.append("cat=").append(inPresCategory ? "Y" : "N");
+
+                // P1: Official API 31+ createWindowContext(display, TYPE_PRESENTATION)
                 if (Build.VERSION.SDK_INT >= 31) {
                     try {
-                        Context winCtx = appContext.createWindowContext(targetDisplay, presType, null);
+                        Context winCtx = appContext.createWindowContext(effectivePresDisp, presType, null);
                         WindowManager wm = winCtx.getSystemService(WindowManager.class);
-                        if (wm != null && addOverlayView(winCtx, wm, targetDisplay, presType, presLabel)) {
+                        if (wm != null && addOverlayView(winCtx, wm, effectivePresDisp, presType, presLabel)) {
                             return;
                         }
+                        probeErr.append(" P1=nullWM");
                     } catch (Throwable t) {
-                        lastError = "P1:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                        probeErr.append(" P1=").append(formatShortError(t));
                         Log.w(TAG, "Tier 2a (" + presLabel + " WindowContext) failed on display #" + targetId, t);
                     }
                 }
+
+                // P2: createDisplayContext(display) + TYPE_PRESENTATION
                 try {
-                    Context dispCtx = appContext.createDisplayContext(targetDisplay);
+                    Context dispCtx = appContext.createDisplayContext(effectivePresDisp);
                     WindowManager wm = (WindowManager) dispCtx.getSystemService(Context.WINDOW_SERVICE);
-                    if (wm != null && addOverlayView(dispCtx, wm, targetDisplay, presType, presLabel)) {
+                    if (wm != null && addOverlayView(dispCtx, wm, effectivePresDisp, presType, presLabel)) {
                         return;
                     }
+                    probeErr.append(" P2=nullWM");
                 } catch (Throwable t) {
-                    lastError = "P2:" + t.getClass().getSimpleName() + ":" + t.getMessage();
+                    probeErr.append(" P2=").append(formatShortError(t));
                     Log.w(TAG, "Tier 2b (" + presLabel + " DisplayContext) failed on display #" + targetId, t);
                 }
+
+                // P3: Official SDK android.app.Presentation dialog with Application context
+                try {
+                    if (addOverlayViaPresentation(appContext, effectivePresDisp, presType, presLabel + "(Dlg)")) {
+                        return;
+                    }
+                    probeErr.append(" P3=false");
+                } catch (Throwable t) {
+                    probeErr.append(" P3=").append(formatShortError(t));
+                    Log.w(TAG, "Tier 2c (" + presLabel + " Dialog/App) failed on display #" + targetId, t);
+                }
+
+                // P4: Official SDK android.app.Presentation dialog with Activity context
+                if (optionalActivity != null && !optionalActivity.isFinishing()) {
+                    try {
+                        if (addOverlayViaPresentation(optionalActivity, effectivePresDisp, presType, presLabel + "(ActDlg)")) {
+                            return;
+                        }
+                        probeErr.append(" P4=false");
+                    } catch (Throwable t) {
+                        probeErr.append(" P4=").append(formatShortError(t));
+                        Log.w(TAG, "Tier 2d (" + presLabel + " Dialog/Act) failed on display #" + targetId, t);
+                    }
+                }
+
+                presentationProbeError = probeErr.toString();
+            } else {
+                presentationProbeError = "noPresFlag(cat=N)";
             }
         }
 
@@ -529,9 +596,118 @@ public final class OverlayController {
         });
 
         wm.addView(root, lp);
+        this.attachedPresentation = null;
         this.attachedWm = wm;
         this.overlayRoot = root;
         this.attachedContext = ctx;
+        this.attachedDisplay = targetDisplay;
+        this.currentParams = lp;
+        this.attachedWindowType = windowType;
+        this.attachedDisplayFlags = targetDisplay.getFlags();
+        this.attachMethod = method;
+        this.lastError = "";
+
+        applyCurrentTextToViews();
+        notifyDiag();
+        return true;
+    }
+
+    private Display findPresentationDisplay(Display targetDisplay) {
+        if (displayManager == null || targetDisplay == null) return null;
+        try {
+            Display[] presDisplays = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+            if (presDisplays == null) return null;
+            int targetId = targetDisplay.getDisplayId();
+            for (Display d : presDisplays) {
+                if (d != null && d.getDisplayId() == targetId) {
+                    return d;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static String formatShortError(Throwable t) {
+        if (t == null) return "null";
+        String name = t.getClass().getSimpleName();
+        String msg = t.getMessage();
+        if (msg == null || msg.isEmpty()) return name;
+        msg = msg.replace('\n', ' ').trim();
+        if (msg.length() > 72) {
+            msg = msg.substring(0, 72) + "…";
+        }
+        return name + ":" + msg;
+    }
+
+    private boolean addOverlayViaPresentation(
+            Context outerCtx, final Display targetDisplay, final int windowType, final String method) {
+        LyricPresentation pres = new LyricPresentation(outerCtx, targetDisplay);
+        pres.create();
+        Window win = pres.getWindow();
+        if (win == null) {
+            try { pres.dismiss(); } catch (Throwable ignored) {}
+            return false;
+        }
+        win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        win.setDimAmount(0f);
+
+        Context presCtx = pres.getContext();
+        OverlayRootLayout root = buildOverlayView(presCtx, targetDisplay);
+        pres.setContentView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        View decor = win.getDecorView();
+        if (decor != null) {
+            decor.setPadding(0, 0, 0, 0);
+            decor.setBackground(null);
+        }
+
+        WindowManager.LayoutParams lp = win.getAttributes();
+        lp.width = computeFixedWindowWidth(presCtx, targetDisplay);
+        lp.height = computeFixedWindowHeight(presCtx, targetDisplay);
+        lp.format = PixelFormat.TRANSLUCENT;
+        lp.flags = (lp.flags & ~WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+                | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+        lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.setFitInsetsTypes(0);
+        }
+        applyPositionToParams(presCtx, targetDisplay, lp, root);
+        win.setAttributes(lp);
+
+        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override
+            public void onViewAttachedToWindow(View v) {
+                Display attachedDisp = v.getDisplay();
+                actualAttachedDisplayId = attachedDisp != null ? attachedDisp.getDisplayId() : Display.INVALID_DISPLAY;
+                Log.i(TAG, "Overlay attached via " + method + " type=" + windowType
+                        + " requested=#" + targetDisplay.getDisplayId()
+                        + " actual=#" + actualAttachedDisplayId
+                        + " flags=0x" + Integer.toHexString(targetDisplay.getFlags()));
+                notifyDiag();
+            }
+
+            @Override
+            public void onViewDetachedFromWindow(View v) {
+                // no-op
+            }
+        });
+
+        try {
+            pres.show();
+        } catch (Throwable t) {
+            try { pres.dismiss(); } catch (Throwable ignored) {}
+            throw t;
+        }
+
+        this.attachedPresentation = pres;
+        this.attachedWm = null;
+        this.overlayRoot = root;
+        this.attachedContext = presCtx;
         this.attachedDisplay = targetDisplay;
         this.currentParams = lp;
         this.attachedWindowType = windowType;
@@ -884,7 +1060,8 @@ public final class OverlayController {
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
-        if (targetDisplay != null && targetDisplay.getDisplayId() != Display.DEFAULT_DISPLAY) {
+        if (targetDisplay != null && targetDisplay.getDisplayId() != Display.DEFAULT_DISPLAY
+                && windowType == WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY) {
             flags |= WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
         }
 
@@ -987,7 +1164,8 @@ public final class OverlayController {
                     notifyDiag();
                     return;
                 }
-                if (overlayRoot == null || attachedWm == null || attachedContext == null || currentParams == null) {
+                if (overlayRoot == null || (attachedWm == null && attachedPresentation == null)
+                        || attachedContext == null || currentParams == null) {
                     return;
                 }
                 cancelActiveTransition();
@@ -1688,7 +1866,26 @@ public final class OverlayController {
     }
 
     private void syncWindowBoundsAndPosition() {
-        if (overlayRoot == null || attachedWm == null || attachedContext == null || currentParams == null) {
+        if (overlayRoot == null || attachedContext == null || currentParams == null) {
+            return;
+        }
+        if (attachedPresentation != null) {
+            Window win = attachedPresentation.getWindow();
+            if (win != null) {
+                WindowManager.LayoutParams lp = win.getAttributes();
+                lp.width = computeFixedWindowWidth(attachedContext, attachedDisplay);
+                lp.height = computeFixedWindowHeight(attachedContext, attachedDisplay);
+                applyPositionToParams(attachedContext, attachedDisplay, lp, overlayRoot);
+                try {
+                    win.setAttributes(lp);
+                    currentParams = lp;
+                } catch (Throwable t) {
+                    Log.w(TAG, "Presentation setAttributes err", t);
+                }
+            }
+            return;
+        }
+        if (attachedWm == null) {
             return;
         }
         currentParams.width = computeFixedWindowWidth(attachedContext, attachedDisplay);
@@ -1707,7 +1904,12 @@ public final class OverlayController {
             public void run() {
                 cancelActiveTransition();
                 cancelA11yUpgradeRetry();
-                if (overlayRoot != null && attachedWm != null) {
+                if (attachedPresentation != null) {
+                    try {
+                        attachedPresentation.dismiss();
+                    } catch (Throwable ignored) {}
+                    attachedPresentation = null;
+                } else if (overlayRoot != null && attachedWm != null) {
                     try {
                         attachedWm.removeViewImmediate(overlayRoot);
                     } catch (Throwable ignored) {}
@@ -1755,23 +1957,27 @@ public final class OverlayController {
         }
         String target = requestedDisplayId == Display.DEFAULT_DISPLAY ? "手机屏 #0" : ("车机屏 #" + requestedDisplayId);
         String detail;
+        String extraLine = "";
         if (requestedDisplayId != Display.DEFAULT_DISPLAY) {
             String flagsHex = "f=0x" + Integer.toHexString(attachedDisplayFlags);
             if (isLockscreenImmuneType(attachedWindowType)) {
                 detail = attachMethod + "·锁屏保活 " + flagsHex;
             } else {
-                detail = attachMethod + " " + flagsHex + " · 锁屏防隐需开无障碍";
+                detail = attachMethod + " " + flagsHex;
+                if (!presentationProbeError.isEmpty()) {
+                    extraLine = "\nPres失败: " + presentationProbeError;
+                }
             }
         } else {
             detail = attachMethod;
         }
         if (actualAttachedDisplayId == Display.INVALID_DISPLAY) {
-            return "已挂载 " + target + " [" + detail + "]";
+            return "已挂载 " + target + " [" + detail + "]" + extraLine;
         }
         if (actualAttachedDisplayId == requestedDisplayId) {
-            return "已挂载 " + target + " ✓ [" + detail + "]";
+            return "已挂载 " + target + " ✓ [" + detail + "]" + extraLine;
         }
-        return "请求 #" + requestedDisplayId + " 但系统重定向至 #" + actualAttachedDisplayId + " [" + detail + "]";
+        return "请求 #" + requestedDisplayId + " 但系统重定向至 #" + actualAttachedDisplayId + " [" + detail + "]" + extraLine;
     }
 
     private void notifyDiag() {
@@ -1788,6 +1994,25 @@ public final class OverlayController {
     private static int spToPx(Context ctx, int val) {
         return Math.round(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, val, ctx.getResources().getDisplayMetrics()));
+    }
+
+    private static final class LyricPresentation extends Presentation {
+        LyricPresentation(Context outerContext, Display display) {
+            super(outerContext, display, android.R.style.Theme_Translucent_NoTitleBar);
+            setCancelable(false);
+            setCanceledOnTouchOutside(false);
+        }
+
+        @Override
+        protected void onCreate(Bundle savedInstanceState) {
+            super.onCreate(savedInstanceState);
+            Window win = getWindow();
+            if (win != null) {
+                try {
+                    win.requestFeature(Window.FEATURE_NO_TITLE);
+                } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private static final class OverlayRootLayout extends FrameLayout {

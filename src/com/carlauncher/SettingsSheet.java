@@ -1,6 +1,8 @@
 package com.carlauncher;
 
 import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -766,9 +768,24 @@ final class SettingsSheet {
 
         diagTextView = new TextView(ctx);
         diagTextView.setTextColor(UiKit.ON_SURFACE_MUTED);
-        diagTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        diagTextView.setMaxLines(2);
+        diagTextView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        diagTextView.setMaxLines(6);
         diagTextView.setIncludeFontPadding(false);
+        diagTextView.setClickable(true);
+        diagTextView.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                CharSequence txt = diagTextView.getText();
+                if (txt == null || txt.length() == 0) return;
+                try {
+                    ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("CarLauncherDiag", txt));
+                        Toast.makeText(ctx, "已复制诊断信息", Toast.LENGTH_SHORT).show();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
         diagRow.addView(diagTextView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView remountLink = UiKit.makeTextAction(ctx, "重新挂载", UiKit.PRIMARY, 12.5f,

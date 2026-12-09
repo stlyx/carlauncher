@@ -1199,8 +1199,12 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
             return;
         }
         if (onCarDisplay) {
-            oc.setPhonePreviewMode(false, this);
-            oc.setCarDisplay(d, this);
+            if (forceMount) {
+                oc.remountDisplay(d, this);
+            } else {
+                oc.setPhonePreviewMode(false, this);
+                oc.setCarDisplay(d, this);
+            }
             backOverlay.setPhonePreviewMode(false, this);
             backOverlay.setCarDisplay(d, this);
             Toast.makeText(this, "已挂载悬浮窗至车机屏 #" + d.getDisplayId(), Toast.LENGTH_SHORT).show();
