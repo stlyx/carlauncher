@@ -49,7 +49,7 @@ public final class LyricsFetcher {
     private static final long MIRROR_COOLDOWN_MS = 5L * 60L * 1000L;
 
     private static final Pattern JUNK_PARENS = Pattern.compile(
-            "\\s*[\\(\\uFF08\\[\\u3010][^\\)\\uFF09\\]\\u3011]*(?:official|video|audio|lyric|mv|hd|4k|remaster|explicit|feat\\.?|ft\\.?|live|ver\\.?|version|radio\\s*edit|single|deluxe|bonus|topic)[^\\)\\uFF09\\]\\u3011]*[\\)\\uFF09\\]\\u3011]",
+            "\\s*[\\(\\uFF08\\[\\u3010][^\\)\\uFF09\\]\\u3011]*(?:official|video|audio|lyric|mv|hd|4k|remaster|explicit|feat\\.?|ft\\.?|live|ver\\.?|version|radio\\s*edit|single|deluxe|bonus|topic|合作音乐人|合作音樂人)[^\\)\\uFF09\\]\\u3011]*[\\)\\uFF09\\]\\u3011]",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern FEAT_TAIL = Pattern.compile(
             "\\s+(?:feat\\.?|ft\\.?)\\s+.*$", Pattern.CASE_INSENSITIVE);
