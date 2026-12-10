@@ -1,0 +1,24 @@
+README.md
+  h_fd849a306d5d93 15,17-18,29,54,169
+src/com/carlauncher/LyricPrefs.java
+  h_fd849a306d5d93 16,33,151-154,158-159,163-227
+src/com/carlauncher/LyricsEngine.java
+  h_fd849a306d5d93 213,224-227,252,257-262,550-581,584
+src/com/carlauncher/LyricsFetcher.java
+  h_fd849a306d5d93 23,41-49,103-123,126,136-137,147,152-155,194-195,197-200,202-208,225-249,259-261,485-793,795-799,812-814,816-818,827,829,861
+src/com/carlauncher/MainActivity.java
+  h_fd849a306d5d93 315-323
+src/com/carlauncher/SettingsSheet.java
+  h_fd849a306d5d93 9-10,18,44,55,60,84,95-105,290-302,444,448-450,454,458-484,865-983
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b443c5fc97db60692148ba97de6c8986fe232b74",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
