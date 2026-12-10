@@ -1,0 +1,14 @@
+src/com/carlauncher/LyricsFetcher.java
+  h_fd849a306d5d93 52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "96993379706ad990d5cc1729c085fafce0ae9167",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
