@@ -312,9 +312,15 @@ public class MainActivity extends Activity implements LyricsEngine.UiListener, S
         lyricsEngine.refetchCurrentWithPreferredSource();
         updateAllUi();
         int pref = LyricPrefs.getPreferredSource(this);
-        Toast.makeText(this,
-                pref == LyricPrefs.SOURCE_NETEASE_FIRST ? "默认词源：网易云优先" : "默认词源：LRCLIB 优先",
-                Toast.LENGTH_SHORT).show();
+        String label = pref == LyricPrefs.SOURCE_LYRICSPLUS_FIRST ? "默认词源：LyricsPlus 优先"
+                : (pref == LyricPrefs.SOURCE_LRCLIB_FIRST ? "默认词源：LRCLIB 优先" : "默认词源：网易云优先");
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onLyricsPlusUrlChanged() {
+        lyricsEngine.onLyricsPlusUrlChanged();
+        updateAllUi();
     }
 
     @Override

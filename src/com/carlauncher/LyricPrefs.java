@@ -13,6 +13,7 @@ public final class LyricPrefs {
 
     public static final int SOURCE_NETEASE_FIRST = 0;
     public static final int SOURCE_LRCLIB_FIRST = 1;
+    public static final int SOURCE_LYRICSPLUS_FIRST = 2;
 
     public static final int BACK_MODE_AUTO = 0;
     public static final int BACK_MODE_ALWAYS = 1;
@@ -29,6 +30,7 @@ public final class LyricPrefs {
     private static final String KEY_OFFSET_MS = "lyrics_offset_ms";
     private static final String KEY_ALPHA_PCT = "overlay_alpha_pct";
     private static final String KEY_SOURCE_PREF = "lyrics_source_pref";
+    private static final String KEY_LYRICSPLUS_URL = "lyricsplus_custom_url";
     private static final String KEY_BACK_MODE = "back_overlay_mode";
     private static final String KEY_BACK_X_PX = "back_overlay_x_px";
     private static final String KEY_BACK_Y_PX = "back_overlay_y_px";
@@ -146,12 +148,81 @@ public final class LyricPrefs {
 
     public static int getPreferredSource(Context ctx) {
         int val = sp(ctx).getInt(KEY_SOURCE_PREF, SOURCE_NETEASE_FIRST);
-        return val == SOURCE_LRCLIB_FIRST ? SOURCE_LRCLIB_FIRST : SOURCE_NETEASE_FIRST;
+        if (val == SOURCE_LRCLIB_FIRST || val == SOURCE_LYRICSPLUS_FIRST) {
+            return val;
+        }
+        return SOURCE_NETEASE_FIRST;
     }
 
     public static void setPreferredSource(Context ctx, int pref) {
-        int safe = pref == SOURCE_LRCLIB_FIRST ? SOURCE_LRCLIB_FIRST : SOURCE_NETEASE_FIRST;
+        int safe = (pref == SOURCE_LRCLIB_FIRST || pref == SOURCE_LYRICSPLUS_FIRST)
+                ? pref : SOURCE_NETEASE_FIRST;
         sp(ctx).edit().putInt(KEY_SOURCE_PREF, safe).apply();
+    }
+
+    public static String getLyricsPlusUrl(Context ctx) {
+        String raw = sp(ctx).getString(KEY_LYRICSPLUS_URL, "");
+        String norm = normalizeLyricsPlusBaseUrl(raw);
+        return norm == null ? "" : norm;
+    }
+
+    public static boolean setLyricsPlusUrl(Context ctx, String rawUrl) {
+        String norm = normalizeLyricsPlusBaseUrl(rawUrl);
+        if (norm == null) {
+            return false;
+        }
+        if (norm.isEmpty()) {
+            sp(ctx).edit().remove(KEY_LYRICSPLUS_URL).apply();
+        } else {
+            sp(ctx).edit().putString(KEY_LYRICSPLUS_URL, norm).apply();
+        }
+        return true;
+    }
+
+    /**
+     * Normalizes a user-supplied LyricsPlus server base URL.
+     * Returns "" for blank input (meaning built-in public mirrors), a clean "https://host[:port][/path]"
+     * string for valid HTTPS URLs, or null if invalid / non-HTTPS.
+     */
+    public static String normalizeLyricsPlusBaseUrl(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        if (!s.contains("://")) {
+            s = "https://" + s;
+        }
+        if (!s.regionMatches(true, 0, "https://", 0, 8)) {
+            return null;
+        }
+        int q = s.indexOf('?');
+        if (q >= 0) s = s.substring(0, q);
+        int h = s.indexOf('#');
+        if (h >= 0) s = s.substring(0, h);
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        String lower = s.toLowerCase(java.util.Locale.ROOT);
+        String[] suffixes = new String[]{"/v2/lyrics/get", "/v1/lyrics/get", "/v1/ttml/get"};
+        for (String suf : suffixes) {
+            if (lower.endsWith(suf)) {
+                s = s.substring(0, s.length() - suf.length());
+                while (s.endsWith("/")) {
+                    s = s.substring(0, s.length() - 1);
+                }
+                break;
+            }
+        }
+        try {
+            java.net.URL parsed = new java.net.URL(s);
+            String host = parsed.getHost();
+            if (!"https".equalsIgnoreCase(parsed.getProtocol())
+                    || host == null || host.isEmpty() || host.contains(" ") || !host.contains(".")) {
+                return null;
+            }
+            return s;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public static int getBackButtonMode(Context ctx) {

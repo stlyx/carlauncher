@@ -210,6 +210,7 @@ public final class LyricsEngine {
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                fetcher.resetMirrorCooldowns();
                 if (currentTitle.isEmpty()) {
                     return;
                 }
@@ -218,6 +219,10 @@ public final class LyricsEngine {
                 startTrackFetch(true);
             }
         });
+    }
+
+    public void onLyricsPlusUrlChanged() {
+        refetchCurrentWithPreferredSource();
     }
 
     public void switchLyricSource(final SwitchCallback callback) {
@@ -244,28 +249,17 @@ public final class LyricsEngine {
                         ? trackInitialProvider
                         : (currentProvider != LyricsFetcher.PROVIDER_NONE
                                 ? currentProvider
-                                : LyricsFetcher.PROVIDER_NETEASE);
+                                : preferredProviderForPref(LyricPrefs.getPreferredSource(appContext)));
                 if (trackInitialProvider == LyricsFetcher.PROVIDER_NONE) {
                     trackInitialProvider = baseProv;
                 }
 
-                final int[][] slots = (baseProv == LyricsFetcher.PROVIDER_LRCLIB)
-                        ? new int[][]{
-                            {LyricsFetcher.PROVIDER_LRCLIB, 0},
-                            {LyricsFetcher.PROVIDER_NETEASE, 0},
-                            {LyricsFetcher.PROVIDER_LRCLIB, 1},
-                            {LyricsFetcher.PROVIDER_NETEASE, 1},
-                            {LyricsFetcher.PROVIDER_LRCLIB, 2},
-                            {LyricsFetcher.PROVIDER_NETEASE, 2}
-                        }
-                        : new int[][]{
-                            {LyricsFetcher.PROVIDER_NETEASE, 0},
-                            {LyricsFetcher.PROVIDER_LRCLIB, 0},
-                            {LyricsFetcher.PROVIDER_NETEASE, 1},
-                            {LyricsFetcher.PROVIDER_LRCLIB, 1},
-                            {LyricsFetcher.PROVIDER_NETEASE, 2},
-                            {LyricsFetcher.PROVIDER_LRCLIB, 2}
-                        };
+                final int[] provOrder = buildSwitchProviderOrder(baseProv);
+                final int[][] slots = new int[][]{
+                        {provOrder[0], 0}, {provOrder[1], 0}, {provOrder[2], 0},
+                        {provOrder[0], 1}, {provOrder[1], 1}, {provOrder[2], 1},
+                        {provOrder[0], 2}, {provOrder[1], 2}, {provOrder[2], 2}
+                };
 
                 lyricSourceStatus = "正在切换歌词源…";
                 notifyUi();
@@ -553,9 +547,41 @@ public final class LyricsEngine {
         });
     }
 
+    private static int preferredProviderForPref(int prefSource) {
+        if (prefSource == LyricPrefs.SOURCE_LYRICSPLUS_FIRST) {
+            return LyricsFetcher.PROVIDER_LYRICSPLUS;
+        }
+        if (prefSource == LyricPrefs.SOURCE_LRCLIB_FIRST) {
+            return LyricsFetcher.PROVIDER_LRCLIB;
+        }
+        return LyricsFetcher.PROVIDER_NETEASE;
+    }
+
+    private static int[] buildSwitchProviderOrder(int baseProv) {
+        if (baseProv == LyricsFetcher.PROVIDER_LYRICSPLUS) {
+            return new int[]{
+                    LyricsFetcher.PROVIDER_LYRICSPLUS,
+                    LyricsFetcher.PROVIDER_NETEASE,
+                    LyricsFetcher.PROVIDER_LRCLIB
+            };
+        }
+        if (baseProv == LyricsFetcher.PROVIDER_LRCLIB) {
+            return new int[]{
+                    LyricsFetcher.PROVIDER_LRCLIB,
+                    LyricsFetcher.PROVIDER_LYRICSPLUS,
+                    LyricsFetcher.PROVIDER_NETEASE
+            };
+        }
+        return new int[]{
+                LyricsFetcher.PROVIDER_NETEASE,
+                LyricsFetcher.PROVIDER_LYRICSPLUS,
+                LyricsFetcher.PROVIDER_LRCLIB
+        };
+    }
+
     private static int computeInitialStep(int provider, int candidateIndex) {
         if (candidateIndex <= 0) return 0;
-        return Math.min(2, candidateIndex) * 2;
+        return Math.min(2, candidateIndex) * 3;
     }
 
     private void renderCurrentLyricTick() {

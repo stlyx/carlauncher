@@ -12,10 +12,10 @@
 
 ## 核心特性
 
-1. **网易云优先双源同步 LRC 歌词 + 一键换源 & 本地缓存**
+1. **三源同步 LRC 歌词（网易云 / LyricsPlus 聚合 / LRCLIB）+ 一键换源 & 本地缓存**
    - 自动清洗 Apple Music / YT Music 曲名与歌手后缀（如 `(Official Video)`、`(feat. ...)`、`- Topic`），过滤伴奏/翻唱/纯音乐占位结果；
-   - 默认**优先使用网易云音乐接口**匹配同步时间轴歌词（自动合并双语翻译），未命中时自动回退 **LRCLIB**，也可在设置中切换全局默认优先词源；
-   - 歌词不准确时，点击状态栏 **「换歌词源」** 即可一键在网易云、LRCLIB 及多候选版本间切换，并自动记住该曲目的选择；
+   - 默认**优先使用网易云音乐接口**匹配同步时间轴歌词（自动合并双语翻译），未命中时依次回退 **LyricsPlus 社区聚合词源**（聚合 Apple Music / QQ 音乐 / Musixmatch 等毫秒级时间轴）与 **LRCLIB**，也可在设置中切换全局默认优先词源或配置自建 LyricsPlus HTTPS 节点；
+   - 歌词不准确时，点击状态栏 **「换歌词源」** 即可一键在网易云、LyricsPlus（默认/QQ/MXM 子源）、LRCLIB 及多候选版本间切换，并自动记住该曲目的选择；
    - 内存 + 磁盘双重缓存，重复听歌秒出歌词、隧道无网照常同步。
 2. **车机虚拟屏（Mirage Display）多策略挂载**
    - 在车机屏打开本应用时自动捕获当前虚拟屏 `Display`，按顺序尝试 `createWindowContext(API 31+)`、`createDisplayContext`、`Activity WindowManager` 挂载 `TYPE_APPLICATION_OVERLAY` 悬浮窗；
@@ -26,7 +26,7 @@
    - 支持 **关闭（默认）/ 子应用显示 / 始终显示** 三档一键切换（默认关闭且不要求无障碍权限），支持自由拖动并记住车机屏位置，在设置中可一键复位；
    - **单击**通过标准无障碍服务（`CarBackAccessibilityService`）在车机虚拟屏当前子应用内触发系统返回（内置跨屏焦点检测与恢复，防止误触发手机屏返回）；**长按**（或未授权无障碍时单击）直接一键返回 Car+助手。
 4. **丰富可调项 & 手机屏即时预览**
-   - 支持开关悬浮歌词、监听范围切换（仅 Apple Music/YT Music 或全部音乐）、默认词源优先级切换（网易云优先 / LRCLIB 优先）及单曲一键换源；
+   - 支持开关悬浮歌词、监听范围切换（仅 Apple Music/YT Music 或全部音乐）、默认词源优先级切换（网易云 / Lyrics+ / LRCLIB）、自定义 LyricsPlus 聚合节点及单曲一键换源；
    - 支持位置锚点切换（顶部 / 底部 / 中上，底部 0dp 可紧贴屏底）、上下左右微调与一键复位；
    - 支持无背景透明模式（自动开启文字黑边描边，白天地图下依然清晰）与浅/深半透明胶囊背景切换；
    - 支持单/双行切换、大字号精细调节（14–48sp ±2sp 步进 + 快捷档位）、蓝牙音频延迟偏移（±0.2s 步进，点击偏移值归零）及清空缓存；
@@ -51,7 +51,7 @@ carlauncher/
     ├── CarBackAccessibilityService.java # 无障碍返回分发与车机前台应用检测
     ├── LyricNotificationListener.java # NotificationListenerService 入口
     ├── LyricsEngine.java          # MediaSession 只读监听 + 200ms 歌词同步引擎
-    ├── LyricsFetcher.java         # LRCLIB + 网易云双源 LRC 拉取与缓存
+    ├── LyricsFetcher.java         # 网易云 + LyricsPlus 聚合 + LRCLIB 三源拉取与缓存
     ├── LrcParser.java             # 标准 LRC / 双语时间轴解析与二分查找
     ├── OverlayController.java     # 车机虚拟屏悬浮歌词条挂载与样式控制
     ├── AppUpdater.java            # GitHub Release 检查更新、SHA-256 校验与安装升级
@@ -166,7 +166,7 @@ base64 < release.jks | tr -d '\n' | gh secret set RELEASE_KEYSTORE_BASE64
 
 - **行车安全第一**：请仅在停车或安全环境下调整设置，驾驶过程中请勿分心盯看歌词或操作非导航类应用。
 - 本项目仅使用 Android 公开标准 API（`NotificationListenerService`、`AccessibilityService`、`MediaSessionManager`、`WindowManager`），不修改任何系统分区或第三方应用。
-- 歌词内容来源于第三方公开接口（LRCLIB / 网易云公开接口），版权归原作者及权利人所有，本项目仅作个人学习与车机辅助显示用途。
+- 歌词内容来源于第三方公开接口（网易云公开接口 / LyricsPlus 开源聚合接口 / LRCLIB），版权归原作者及权利人所有，本项目仅作个人学习与车机辅助显示用途。
 
 ## License
 

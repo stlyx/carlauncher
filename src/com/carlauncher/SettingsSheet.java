@@ -6,6 +6,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.text.InputType;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -13,6 +15,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -38,6 +41,7 @@ final class SettingsSheet {
         boolean isCheckingUpdate();
         void onLyricsSettingsChanged();
         void onSourcePrefChanged();
+        void onLyricsPlusUrlChanged();
         void onBackModeChanged();
         void onRemountCurrentDisplay();
         void onResetBackPosition();
@@ -48,10 +52,12 @@ final class SettingsSheet {
     private final Context ctx;
     private final Host host;
     private Dialog dialog;
+    private Dialog urlDialog;
 
     private UiKit.M3Switch lyricsSwitch;
     private UiKit.M3SegmentedControl scopeSeg;
     private UiKit.M3SegmentedControl sourceSeg;
+    private TextView lyricsPlusUrlSubtitleView;
     private UiKit.M3SegmentedControl linesSeg;
     private UiKit.M3SegmentedControl posAnchorSeg;
     private UiKit.M3SegmentedControl bgSeg;
@@ -75,6 +81,7 @@ final class SettingsSheet {
     }
 
     void dismiss() {
+        dismissUrlDialog();
         if (dialog != null) {
             try {
                 if (dialog.isShowing()) {
@@ -82,6 +89,17 @@ final class SettingsSheet {
                 }
             } catch (Throwable ignored) {}
             dialog = null;
+        }
+    }
+
+    private void dismissUrlDialog() {
+        if (urlDialog != null) {
+            try {
+                if (urlDialog.isShowing()) {
+                    urlDialog.dismiss();
+                }
+            } catch (Throwable ignored) {}
+            urlDialog = null;
         }
     }
 
@@ -269,8 +287,19 @@ final class SettingsSheet {
             scopeSeg.setSelectedIndex(LyricPrefs.isOnlyAppleAndYt(ctx) ? 0 : 1);
         }
         if (sourceSeg != null) {
-            sourceSeg.setSelectedIndex(
-                    LyricPrefs.getPreferredSource(ctx) == LyricPrefs.SOURCE_LRCLIB_FIRST ? 1 : 0);
+            int pref = LyricPrefs.getPreferredSource(ctx);
+            int idx = pref == LyricPrefs.SOURCE_LYRICSPLUS_FIRST ? 1
+                    : (pref == LyricPrefs.SOURCE_LRCLIB_FIRST ? 2 : 0);
+            sourceSeg.setSelectedIndex(idx);
+        }
+        if (lyricsPlusUrlSubtitleView != null) {
+            String customUrl = LyricPrefs.getLyricsPlusUrl(ctx);
+            if (customUrl.isEmpty()) {
+                lyricsPlusUrlSubtitleView.setText("内置公共节点（Apple / QQ / MXM）");
+            } else {
+                String shortUrl = customUrl.replaceFirst("(?i)^https://", "");
+                lyricsPlusUrlSubtitleView.setText("自定义：" + shortUrl);
+            }
         }
         if (linesSeg != null) {
             linesSeg.setSelectedIndex(LyricPrefs.isTwoLines(ctx) ? 0 : 1);
@@ -412,17 +441,45 @@ final class SettingsSheet {
         card.addView(UiKit.makeHairlineDivider(ctx));
 
         // 3. Preferred source
-        sourceSeg = new UiKit.M3SegmentedControl(ctx, new String[]{"网易云", "LRCLIB"}, 0, 32, 11.5f,
+        sourceSeg = new UiKit.M3SegmentedControl(ctx, new String[]{"网易云", "Lyrics+", "LRCLIB"}, 0, 32, 11f,
                 new UiKit.M3SegmentedControl.OnSelectListener() {
                     @Override
                     public void onSelect(int index) {
-                        LyricPrefs.setPreferredSource(ctx,
-                                index == 1 ? LyricPrefs.SOURCE_LRCLIB_FIRST : LyricPrefs.SOURCE_NETEASE_FIRST);
+                        int pref = index == 1 ? LyricPrefs.SOURCE_LYRICSPLUS_FIRST
+                                : (index == 2 ? LyricPrefs.SOURCE_LRCLIB_FIRST : LyricPrefs.SOURCE_NETEASE_FIRST);
+                        LyricPrefs.setPreferredSource(ctx, pref);
                         host.onSourcePrefChanged();
                     }
                 });
-        sourceSeg.setLayoutParams(new LinearLayout.LayoutParams(dp(156), dp(32)));
+        sourceSeg.setLayoutParams(new LinearLayout.LayoutParams(dp(192), dp(32)));
         card.addView(makeSettingRow("默认词源", null, sourceSeg));
+        card.addView(UiKit.makeHairlineDivider(ctx));
+
+        // 3b. Custom LyricsPlus server URL
+        TextView configUrlAction = UiKit.makeTextAction(ctx, "配置", UiKit.PRIMARY, 12.5f,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showLyricsPlusUrlDialog();
+                    }
+                });
+        LinearLayout urlRow = makeSettingRow("Lyrics+ 节点", "内置公共节点（Apple / QQ / MXM）", configUrlAction);
+        if (urlRow.getChildCount() > 0 && urlRow.getChildAt(0) instanceof LinearLayout) {
+            LinearLayout textCol = (LinearLayout) urlRow.getChildAt(0);
+            if (textCol.getChildCount() > 1 && textCol.getChildAt(1) instanceof TextView) {
+                lyricsPlusUrlSubtitleView = (TextView) textCol.getChildAt(1);
+                lyricsPlusUrlSubtitleView.setSingleLine(true);
+                lyricsPlusUrlSubtitleView.setEllipsize(TextUtils.TruncateAt.END);
+            }
+        }
+        urlRow.setClickable(true);
+        urlRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLyricsPlusUrlDialog();
+            }
+        });
+        card.addView(urlRow);
         card.addView(UiKit.makeHairlineDivider(ctx));
 
         // 4. Lines
@@ -803,6 +860,125 @@ final class SettingsSheet {
         card.addView(diagRow);
 
         return card;
+    }
+
+    private void showLyricsPlusUrlDialog() {
+        dismissUrlDialog();
+        final Dialog d = new Dialog(ctx);
+        urlDialog = d;
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setCanceledOnTouchOutside(true);
+
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(UiKit.tonalBg(ctx, UiKit.SURFACE_SHEET, 22));
+        box.setPadding(dp(18), dp(16), dp(18), dp(14));
+
+        TextView title = new TextView(ctx);
+        title.setText("配置 LyricsPlus 聚合节点");
+        title.setTextColor(UiKit.ON_SURFACE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        title.setTypeface(UiKit.mediumTypeface());
+        title.setIncludeFontPadding(false);
+        box.addView(title);
+
+        TextView desc = new TextView(ctx);
+        desc.setText("填写自建或第三方 LyricsPlus / YouLy+ 后端地址（需 https://）。留空则自动使用内置公共节点。");
+        desc.setTextColor(UiKit.ON_SURFACE_MUTED);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        desc.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        descLp.topMargin = dp(6);
+        box.addView(desc, descLp);
+
+        final EditText input = new EditText(ctx);
+        input.setHint("https://lyricsplus.binimum.org");
+        input.setHintTextColor(UiKit.ON_SURFACE_MUTED);
+        input.setTextColor(UiKit.ON_SURFACE);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setBackground(UiKit.tonalBg(ctx, UiKit.SURFACE_CONTAINER, 14));
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
+        String existing = LyricPrefs.getLyricsPlusUrl(ctx);
+        if (!existing.isEmpty()) {
+            input.setText(existing);
+            input.setSelection(existing.length());
+        }
+        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        inLp.topMargin = dp(12);
+        box.addView(input, inLp);
+
+        LinearLayout actions = new LinearLayout(ctx);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(14);
+
+        TextView resetBtn = UiKit.makeTextAction(ctx, "恢复默认", UiKit.ON_SURFACE_VARIANT, 12.5f,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        LyricPrefs.setLyricsPlusUrl(ctx, "");
+                        dismissUrlDialog();
+                        host.onLyricsPlusUrlChanged();
+                        refreshState();
+                        Toast.makeText(ctx, "已恢复默认 LyricsPlus 公共节点", Toast.LENGTH_SHORT).show();
+                    }
+                });
+        actions.addView(resetBtn);
+        actions.addView(new View(ctx), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        TextView cancelBtn = UiKit.makeTextAction(ctx, "取消", UiKit.ON_SURFACE_VARIANT, 12.5f,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dismissUrlDialog();
+                    }
+                });
+        actions.addView(cancelBtn);
+
+        TextView saveBtn = UiKit.makeTonalButton(ctx, "保存", UiKit.PRIMARY_CONTAINER, UiKit.ON_PRIMARY_CONTAINER,
+                12.5f, 16, 16, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String raw = input.getText() == null ? "" : input.getText().toString();
+                        if (!LyricPrefs.setLyricsPlusUrl(ctx, raw)) {
+                            Toast.makeText(ctx, "请输入有效的 https:// 节点地址", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        dismissUrlDialog();
+                        host.onLyricsPlusUrlChanged();
+                        refreshState();
+                        String saved = LyricPrefs.getLyricsPlusUrl(ctx);
+                        Toast.makeText(ctx,
+                                saved.isEmpty() ? "已恢复默认 LyricsPlus 公共节点" : "已保存自定义 LyricsPlus 节点",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
+        saveLp.leftMargin = dp(8);
+        actions.addView(saveBtn, saveLp);
+
+        box.addView(actions, actLp);
+        d.setContentView(box);
+
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setDimAmount(0.45f);
+            DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = Math.min(dp(440), (int) (dm.widthPixels * 0.90f));
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT;
+            lp.gravity = Gravity.CENTER;
+            w.setAttributes(lp);
+        }
+        d.show();
     }
 
     private TextView makeNudgeBtn(String arrow, View.OnClickListener listener) {
