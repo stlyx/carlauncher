@@ -1,0 +1,20 @@
+src/com/carlauncher/ChineseConverter.java
+  h_fd849a306d5d93 1-236
+src/com/carlauncher/LyricPrefs.java
+  h_fd849a306d5d93 28,106-113
+src/com/carlauncher/LyricsEngine.java
+  h_fd849a306d5d93 615-616,619-621,655-659
+src/com/carlauncher/SettingsSheet.java
+  h_fd849a306d5d93 62,308-310,502-517
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8c0622fea4dbc21d8227bdf8728a3a59bdbe8be7",
+  "prompts": {},
+  "humans": {
+    "h_fd849a306d5d93": {
+      "author": "stlyx <3462584+stlyx@users.noreply.github.com>"
+    }
+  }
+}
