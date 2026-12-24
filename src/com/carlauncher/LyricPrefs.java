@@ -25,6 +25,7 @@ public final class LyricPrefs {
     private static final String KEY_Y_OFFSET_DP = "overlay_y_offset_dp";
     private static final String KEY_X_OFFSET_DP = "overlay_x_offset_dp";
     private static final String KEY_TWO_LINES = "overlay_two_lines";
+    private static final String KEY_TRAD_TO_SIMP = "lyrics_trad_to_simp";
     private static final String KEY_FONT_SP = "overlay_font_sp";
     private static final String KEY_MAX_WIDTH_SP = "overlay_max_width_sp";
     private static final String KEY_OFFSET_MS = "lyrics_offset_ms";
@@ -100,6 +101,14 @@ public final class LyricPrefs {
 
     public static void setTwoLines(Context ctx, boolean twoLines) {
         sp(ctx).edit().putBoolean(KEY_TWO_LINES, twoLines).apply();
+    }
+
+    public static boolean isTradToSimp(Context ctx) {
+        return sp(ctx).getBoolean(KEY_TRAD_TO_SIMP, true);
+    }
+
+    public static void setTradToSimp(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_TRAD_TO_SIMP, enabled).apply();
     }
 
     public static int getFontSizeSp(Context ctx) {

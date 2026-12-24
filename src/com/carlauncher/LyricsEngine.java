@@ -612,8 +612,13 @@ public final class LyricsEngine {
             }
         }
 
+        boolean tradToSimp = LyricPrefs.isTradToSimp(appContext);
+
         if (currentLines == null || currentLines.isEmpty()) {
             String fallbackTitle = "♪ " + currentTitle + (currentArtist.isEmpty() ? "" : (" - " + currentArtist));
+            if (tradToSimp) {
+                fallbackTitle = ChineseConverter.toSimplified(fallbackTitle);
+            }
             currentPrimaryLine = fallbackTitle;
             currentSecondaryLine = lyricSourceStatus;
             overlayController.updateLyrics(fallbackTitle, "", playing || overlayController.isPhonePreviewMode());
@@ -645,6 +650,11 @@ public final class LyricsEngine {
             } else if (idx + 1 < currentLines.size()) {
                 secondary = currentLines.get(idx + 1).text;
             }
+        }
+
+        if (tradToSimp) {
+            primary = ChineseConverter.toSimplified(primary);
+            secondary = ChineseConverter.toSimplified(secondary);
         }
 
         currentPrimaryLine = primary;

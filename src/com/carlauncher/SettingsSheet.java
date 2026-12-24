@@ -59,6 +59,7 @@ final class SettingsSheet {
     private UiKit.M3SegmentedControl sourceSeg;
     private TextView lyricsPlusUrlSubtitleView;
     private UiKit.M3SegmentedControl linesSeg;
+    private UiKit.M3Switch tradToSimpSwitch;
     private UiKit.M3SegmentedControl posAnchorSeg;
     private UiKit.M3SegmentedControl bgSeg;
     private UiKit.M3SegmentedControl backModeSeg;
@@ -304,6 +305,9 @@ final class SettingsSheet {
         if (linesSeg != null) {
             linesSeg.setSelectedIndex(LyricPrefs.isTwoLines(ctx) ? 0 : 1);
         }
+        if (tradToSimpSwitch != null) {
+            tradToSimpSwitch.setChecked(LyricPrefs.isTradToSimp(ctx), animateSwitch);
+        }
         if (posAnchorSeg != null) {
             int p = LyricPrefs.getPosition(ctx);
             posAnchorSeg.setSelectedIndex(p == LyricPrefs.POS_UPPER_MID ? 1 : (p == LyricPrefs.POS_BOTTOM ? 2 : 0));
@@ -493,6 +497,22 @@ final class SettingsSheet {
                 });
         linesSeg.setLayoutParams(new LinearLayout.LayoutParams(dp(132), dp(32)));
         card.addView(makeSettingRow("显示行数", null, linesSeg));
+        card.addView(UiKit.makeHairlineDivider(ctx));
+
+        // 4b. Traditional-to-Simplified Chinese conversion
+        tradToSimpSwitch = new UiKit.M3Switch(ctx);
+        tradToSimpSwitch.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(26)));
+        LinearLayout tradRow = makeSettingRow("繁体转简体", "自动将繁体歌词转为简体", tradToSimpSwitch);
+        tradRow.setClickable(true);
+        tradRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                LyricPrefs.setTradToSimp(ctx, !LyricPrefs.isTradToSimp(ctx));
+                host.onLyricsSettingsChanged();
+                refreshState();
+            }
+        });
+        card.addView(tradRow);
         card.addView(UiKit.makeHairlineDivider(ctx));
 
         // 5. Anchor position
